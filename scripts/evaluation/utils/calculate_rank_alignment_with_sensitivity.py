@@ -101,17 +101,41 @@ PRESET_SEQUENCES = {
     ]
 }
 
+# Aggregate fields written alongside the per-image records in some result files.
+# `count` / `total_images` / `undefined_count` are scalars and are skipped
+# automatically, but `overall_mean*` are dicts that would otherwise masquerade
+# as images, so they must be named explicitly.
+AGGREGATE_KEYS = (
+    "count",
+    "total_images",
+    "undefined_count",
+    "overall_mean",
+    "overall_mean_zero_filled",
+)
+
+# VSM results reuse the same aggregate record names.
+VSM_AGGREGATE_KEYS = AGGREGATE_KEYS
+
 metric_files = {
     "CLIP": "clip_results.json",
     "DINO": "dino_results.json",
+    "DINOv3_bbox-crop": "dinov3_bbox-crop_results.json",
+    "DreamSim_bbox-crop": "dreamsim_bbox-crop_results.json",
     "DreamBench++": "dreambench_plus_results.json",
+    # "DreamBench++ + Grid Crop": "dreambench_plus_grid-crop_results.json",
     "VIEScore": "viescore_results.json",
+    # "VIEScore + Grid Crop": "viescore_grid-crop_results.json",
     "Keypoints": "keypoints_results.json",
-    # "Qwen-Reranker": "qwen_reranker_results.json",
+    "ID-Sim": "idsim_results.json",
+
+    "Qwen-Reranker": "qwen_reranker_results.json",
+    "Qwen-Embedding": "qwen_embedding_results.json",
     # "CLIP_bbox-crop": "clip_bbox-crop_results.json",
     # "DINO_bbox-crop": "dino_bbox-crop_results.json",
     # "Qwen-Reranker_bbox-crop": "qwen_reranker_bbox-crop_results.json",
-    "Ours": "ours-Qwen3-VL-8B-Instruct_bbox-crop_results.json",
+    "Ours": "ours-Qwen3-VL-8B-Instruct_area-weighted_bbox-crop_results.json",
+    "Ours-original": "ours-Qwen3-VL-8B-Instruct_bbox-crop_results.json",
+    "Ours-grid-crop": "ours-Qwen3-VL-8B-Instruct_grid-crop_results.json",
     # "Qwen3-VL-8B_bbox-crop_reversed": "ours-Qwen3-VL-8B-Instruct_image-reversed_bbox-crop_results.json",
     # "Qwen3-VL-32B_bbox-crop": "ours_bbox-crop_results.json",
     # "GLM-4.6V-Flash_bbox-crop": "ours-GLM-4.6V-Flash_bbox-crop_results.json",
@@ -120,7 +144,25 @@ metric_files = {
     # "Ours_each_item": "ours/each_item/summary.json",
     # "Qwen3-VL-8B_coarse-bbox-crop": "ours-Qwen3-VL-8B-Instruct_coarse_bbox-crop_results.json",
     # "Qwen3-VL-8B_fine-bbox-crop": "ours-Qwen3-VL-8B-Instruct_fine_bbox-crop_results.json",
+    # "Free Title": "ours-Qwen3-VL-8B-Instruct_free-title_bbox-crop_results.json"
+
+    # VSM stores one record per image holding every visual threshold at once:
+    #   {img_key: {"vsm_0.5": ..., "vsm_0.6": ..., "vsm_0.7": ...}}
+    # `value_key` exposes each threshold as an independent metric, so the
+    # alignment/AUC machinery below works unchanged. `ignore_keys` drops the
+    # file's aggregate records, which are dicts but are not images.
+    # "VSM@0.5": {"file": "vsm_results.json", "value_key": "vsm_0.5", "ignore_keys": VSM_AGGREGATE_KEYS},
+    # "VSM@0.6": {"file": "vsm_results.json", "value_key": "vsm_0.6", "ignore_keys": VSM_AGGREGATE_KEYS},
+    # "VSM@0.7": {"file": "vsm_results.json", "value_key": "vsm_0.7", "ignore_keys": VSM_AGGREGATE_KEYS},
 }
+
+
+def metric_spec(entry):
+    """Normalise a `metric_files` entry to `{"file": ..., "value_key": ...}`.
+
+    Plain strings stay supported so existing entries need no migration.
+    """
+    return entry if isinstance(entry, dict) else {"file": entry}
 
 # Dense sweep vectors
 # ZSCORE_THRESHOLDS_K = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
@@ -180,8 +222,24 @@ def parse_args():
     parser.add_argument(
         "--exclude_file",
         type=str,
-        default="/root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/filtering/excluded_keys.json",
+        default="",
         help="Path to JSON file containing list of image keys to exclude from evaluation."
+    )
+    parser.add_argument(
+        "--include_file",
+        type=str,
+        default="",
+        help="Path to JSON file containing image keys to INCLUDE. Accepts a JSON list or a "
+             "{key: bool} dict (only truthy entries kept); when set, evaluation is restricted "
+             "to these keys. Flag-style keys such as 'cat/asin/variation' are normalised to "
+             "the rating-file convention 'raw_meta_cat_asin_variation'."
+    )
+    parser.add_argument(
+        "--metrics",
+        nargs="+",
+        default=None,
+        help="Restrict evaluation to these metric names (case-insensitive metric_files keys), "
+             "e.g. --metrics CLIP DINO 'DreamBench++' VIEScore Ours-original."
     )
     parser.add_argument(
         "--discordant_file",
@@ -194,6 +252,14 @@ def parse_args():
         action="store_true",
         default=True,
         help="Generate and save PNG plots for Epsilon and Z-Score sweep curves."
+    )
+    parser.add_argument(
+        "--fill_missing",
+        type=float,
+        default=None,
+        help="Score used for images whose metric value is null/undefined instead of "
+             "dropping them (e.g. '--fill_missing 0.0' for VSM). Default: drop. "
+             "Only applies to metrics declared with a 'value_key'."
     )
     return parser.parse_args()
 
@@ -261,7 +327,8 @@ def resolve_compositional_eval_order(data_dir=None, rubrics_dir=None):
 
     return ordered_keys
 
-def parse_rating_json(json_path, data_dir=None, rubrics_dir=None):
+def parse_rating_json(json_path, data_dir=None, rubrics_dir=None, value_key=None, fill=None,
+                      ignore_keys=None):
     """
     Parses a rating file which may be:
       1. Flat mapping: {image_key: score, ...}
@@ -269,6 +336,12 @@ def parse_rating_json(json_path, data_dir=None, rubrics_dir=None):
          {"model": ..., "mode": "each_item", "total_pairs_evaluated": N, "scores": [...]}
          In this case, image keys are resolved using the per-item files in the directory
          or ordered keys reconstructed according to evaluate_compositional_efficient.py.
+      3. Nested per-image records: {image_key: {value_key: score, ...}}
+         Used when one file holds several metrics per image (e.g. VSM keeps
+         vsm_0.5 / vsm_0.6 / vsm_0.7 side by side). Only the field named by
+         `value_key` is read; non-dict entries (summary scalars) are skipped,
+         and `ignore_keys` drops dict-shaped aggregates such as `overall_mean`.
+         Null/undefined values are dropped, or replaced by `fill` when given.
     """
     if not os.path.exists(json_path):
         return {}
@@ -279,6 +352,22 @@ def parse_rating_json(json_path, data_dir=None, rubrics_dir=None):
     except Exception as e:
         print(f"Warning: Failed to read {json_path}: {e}")
         return {}
+
+    # 3. Nested per-image records selected by `value_key` (e.g. VSM results).
+    # Handled before the other shapes because those files are never flat and
+    # never hold a "scores" list.
+    if value_key is not None and isinstance(data, dict):
+        ignored = set(ignore_keys or ())
+        selected = {}
+        for key, record in data.items():
+            if key in ignored or not isinstance(record, dict):
+                continue  # summary scalars / aggregate records, not images
+            value = record.get(value_key)
+            if isinstance(value, (int, float)):
+                selected[key] = float(value)
+            elif fill is not None:
+                selected[key] = float(fill)
+        return selected
 
     # 1. Summary JSON format
     if isinstance(data, dict) and "scores" in data and isinstance(data["scores"], list):
@@ -336,13 +425,17 @@ def parse_rating_json(json_path, data_dir=None, rubrics_dir=None):
     if isinstance(data, dict):
         valid_dict = {}
         for k, v in data.items():
+            # Aggregate records (e.g. "overall_mean") are numbers too, but they
+            # are not images and must not be counted as one.
+            if k in AGGREGATE_KEYS:
+                continue
             if isinstance(v, (int, float)):
                 valid_dict[k] = float(v)
         return valid_dict
 
     return {}
 
-def load_all_data(rating_dir, data_dir=None, rubrics_dir=None):
+def load_all_data(rating_dir, data_dir=None, rubrics_dir=None, fill_missing=None):
     dataset = {}
     for metric_name in metric_files:
         dataset[metric_name] = {}
@@ -355,7 +448,9 @@ def load_all_data(rating_dir, data_dir=None, rubrics_dir=None):
         if not os.path.isdir(full_dir):
             continue
 
-        for metric_name, filename in metric_files.items():
+        for metric_name, metric_entry in metric_files.items():
+            spec = metric_spec(metric_entry)
+            filename = spec["file"]
             json_path = os.path.join(full_dir, filename)
             if not os.path.exists(json_path):
                 # Search recursively for relative path or basename
@@ -369,7 +464,14 @@ def load_all_data(rating_dir, data_dir=None, rubrics_dir=None):
                         break
 
             if os.path.exists(json_path):
-                parsed = parse_rating_json(json_path, data_dir=data_dir, rubrics_dir=rubrics_dir)
+                parsed = parse_rating_json(
+                    json_path,
+                    data_dir=data_dir,
+                    rubrics_dir=rubrics_dir,
+                    value_key=spec.get("value_key"),
+                    fill=spec.get("fill", fill_missing),
+                    ignore_keys=spec.get("ignore_keys"),
+                )
                 if parsed:
                     dataset[metric_name][model_dir] = parsed
 
@@ -391,6 +493,39 @@ def load_exclusion_file(path):
         print(f"Warning: Could not load exclude file {path}: {e}")
     return set(), {}
 
+def load_include_file(path):
+    """Loads an inclusion list restricting evaluation to the given image keys.
+
+    Accepts a JSON list of keys or a {key: bool} dict (only truthy entries kept).
+    Keys are normalised to the rating-file convention: 'cat/asin/variation'
+    becomes 'raw_meta_cat_asin_variation'. The raw entry, the flattened form,
+    and the 'raw_meta_'-prefixed flattened form are all kept so either naming
+    resolves.
+    """
+    if not path or not os.path.exists(path):
+        return set(), 0
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            entries = [k for k in data if isinstance(k, str) and k]
+        elif isinstance(data, dict):
+            entries = [k for k, v in data.items() if v and isinstance(k, str) and k]
+        else:
+            entries = []
+    except Exception as e:
+        print(f"Warning: Could not load include file {path}: {e}")
+        return set(), 0
+
+    include = set()
+    for entry in entries:
+        include.add(entry)
+        flat = entry.replace("/", "_")
+        include.add(flat)
+        include.add(f"raw_meta_{flat}")
+    return include, len(entries)
+
+
 def compute_cohens_d(group1, group2):
     g1 = np.array(group1, dtype=float)
     g2 = np.array(group2, dtype=float)
@@ -404,7 +539,20 @@ def compute_cohens_d(group1, group2):
     return (np.mean(g1) - np.mean(g2)) / pooled_sd
 
 def compute_aucc(x_vals, y_vals):
-    """Computes Area Under the Concordance Curve normalized by x_max."""
+    """Computes Area Under the Concordance Curve normalized by x_max.
+
+    NOTE on AUC_z resolution (read before comparing two small AUC_z values):
+    x is ZSCORE_THRESHOLDS_K, a fixed 14-point ladder, and y is a percentage
+    count/total_pairs*100, so trapezoid weights are exact multiples of 1/40
+    and the resulting AUC_z is quantised onto a coarse grid with step
+    2.5/total_pairs. Two metrics with different pairwise accuracies and
+    different z-curves can therefore land on the SAME grid point and report
+    an identical AUC_z without sharing any underlying data -- this is a
+    quantisation coincidence, not metric aliasing. Concrete example from the
+    flux-klein 3-step table (total_pairs = 1929, step ~0.001296):
+    DINOv3_bbox-crop and DreamSim_bbox-crop both at 2.5*16341/1929 =
+    21.178071539657857 despite accuracies of 73.56% vs 75.84%.
+    """
     x = np.array(x_vals, dtype=float)
     y = np.array(y_vals, dtype=float)
     if len(x) < 2 or (x[-1] - x[0]) == 0:
@@ -412,12 +560,15 @@ def compute_aucc(x_vals, y_vals):
     area = np.trapezoid(y, x) if hasattr(np, "trapezoid") else np.trapz(y, x)
     return area / (x[-1] - x[0])
 
-def evaluate_sequence_with_sweeps(dataset, metric_name, sequence, dimension_name="Noise Strength", excluded_keys=None, excluded_scales=None):
+def evaluate_sequence_with_sweeps(dataset, metric_name, sequence, dimension_name="Noise Strength", excluded_keys=None, excluded_scales=None, included_keys=None):
     model_names = [m for m, _ in sequence]
 
     candidate_keys = set()
     for model_name in model_names:
         candidate_keys.update(dataset[metric_name].get(model_name, {}).keys())
+
+    if included_keys:
+        candidate_keys = candidate_keys & set(included_keys)
 
     if excluded_keys:
         candidate_keys = candidate_keys - set(excluded_keys)
@@ -601,6 +752,15 @@ def evaluate_sequence_with_sweeps(dataset, metric_name, sequence, dimension_name
         zscore_curve_k.append((k, conc_pct))
 
     # Compute AUCC (Area Under Concordance Curve)
+    # AUC_z (aucc_zscore) is quantised: ZSCORE_THRESHOLDS_K is a fixed 14-point
+    # k-grid, so the trapezoid weights are multiples of 1/40 and AUC_z only
+    # takes values 2.5*m/total_pairs (grid step 2.5/total_pairs). Two metrics
+    # with different accuracies and different z-curves can coincidentally share
+    # one AUC_z value -- e.g. in the flux-klein 3-step table (total_pairs =
+    # 1929, step ~0.001296) DINOv3_bbox-crop and DreamSim_bbox-crop both land on
+    # 2.5*16341/1929 = 21.178071539657857 while accuracies differ (73.56% vs
+    # 75.84%) and their 14-point z-curves differ. Quantisation, not aliasing.
+    # See also the note on compute_aucc above.
     x_z = [pt[0] for pt in zscore_curve_k]
     y_z = [pt[1] for pt in zscore_curve_k]
     aucc_z = compute_aucc(x_z, y_z)
@@ -656,14 +816,21 @@ def generate_publication_plots(curve_records_z, output_dir, dimension_name):
         "CLIP_bbox-crop": "#1f77b4",
         "DINO": "#bcbd22",
         "DINO_bbox-crop": "#2ca02c",
+        "DINOv3_bbox-crop": "#98df8a",
+        "DreamSim_bbox-crop": "#ffbb78",
         "DreamBench++": "#8c564b",
         "VIEScore": "#e377c2",
         "keypoints": "#ff7f0e",
+        "Qwen-Embedding": "#17becf",
         "Ours-GLM-4.6V-Flash_bbox-crop": "#9467bd",
         "Qwen3-VL-8B_bbox-crop": "#d62728",
         "Ours-Qwen3-VL-8B-Instruct_bbox-crop": "#d62728",
+        "Ours-grid-crop": "#e6550d",
         "Ours-Qwen3-VL-32B-Instruct_image-reversed_bbox-crop": "#8c2d04",
         "Ours_each_item": "#9467bd",
+        "VSM@0.5": "#08519c",
+        "VSM@0.6": "#3182bd",
+        "VSM@0.7": "#9ecae1",
     }
 
     plt.rcParams.update({
@@ -676,7 +843,7 @@ def generate_publication_plots(curve_records_z, output_dir, dimension_name):
         "axes.labelweight": "bold",
     })
 
-    fig, ax = plt.subplots(figsize=(4, 5), dpi=300)
+    fig, ax = plt.subplots(figsize=(6, 4), dpi=300)
     for metric_name, pts in curve_records_z.items():
         xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
@@ -684,13 +851,18 @@ def generate_publication_plots(curve_records_z, output_dir, dimension_name):
         lw = 2.5 if "Ours" in metric_name or "Qwen3" in metric_name else 1.8
         ls = "-" if "crop" in metric_name.lower() or "Ours" in metric_name else "--"
         # label = metric_name.replace("_bbox-crop", " (Crop)").replace("Ours-", "Ours: ")
-        label = "MetMag(Ours)" if "Ours" in metric_name else metric_name.replace("_bbox-crop", " (Crop)").replace("Ours-", "Ours: ")
+        if metric_name == "Ours":
+            label = "MetMag(Ours)"
+        elif metric_name == "Ours-grid-crop":
+            label = "MetMag(Ours, Grid-Crop)"
+        else:
+            label = metric_name.replace("_bbox-crop", " (Crop)").replace("Ours-", "Ours: ")
         ax.plot(xs, ys, label=label, color=color, linewidth=lw, linestyle=ls, marker="s" if "Ours" in metric_name else None, markersize=4)
 
     # ax.set_title(f"Scale-Normalized Stability Curve ({dimension_name})\nConcordance vs. Z-Score Margin Threshold ($k\\cdot\\sigma$)", fontsize=13, fontweight="bold", pad=12)
     ax.set_xlabel("Threshold $k$", fontsize=14, fontweight="normal")
     ax.set_ylabel("Pairwise Accuracy (%)", fontsize=14, fontweight="normal")
-    ax.set_xlim(0, 0.52)
+    ax.set_xlim(0, 1.02)
     ax.set_ylim(0, 100)
     ax.axhline(50, color="gray", linestyle=":", linewidth=1.2)
     handles, labels = ax.get_legend_handles_labels()
@@ -701,7 +873,11 @@ def generate_publication_plots(curve_records_z, output_dir, dimension_name):
         blank_handle = mpatches.Rectangle((0, 0), 0, 0, fill=False, edgecolor="none", visible=False)
         handles = handles[:-remainder] + [blank_handle] * n_missing + handles[-remainder:]
         labels = labels[:-remainder] + [""] * n_missing + labels[-remainder:]
-    ax.legend(handles, labels, fontsize=10, loc="upper center", framealpha=0.5, ncols=ncols)
+    try:
+        ax.legend(handles, labels, fontsize=10, loc="upper center", framealpha=0.5, ncols=ncols)
+    except TypeError:
+        # matplotlib < 3.6 spells the keyword 'ncol' instead of 'ncols'
+        ax.legend(handles, labels, fontsize=10, loc="upper center", framealpha=0.5, ncol=ncols)
 
     plot_path_z = os.path.join(output_dir, "fig_controlled_distortion_AUC.pdf")
     fig.savefig(plot_path_z, bbox_inches="tight")
@@ -715,9 +891,24 @@ def main():
     print(f"Loading data from: {args.rating_dir}")
     print(f"Active Sequence ({len(sequence)} steps): {[m for m, _ in sequence]}")
 
-    dataset = load_all_data(args.rating_dir, data_dir=args.data_dir, rubrics_dir=args.rubrics_dir)
+    dataset = load_all_data(args.rating_dir, data_dir=args.data_dir, rubrics_dir=args.rubrics_dir,
+                            fill_missing=args.fill_missing)
     excluded_keys, excluded_scales = load_exclusion_file(args.exclude_file)
     print(f"Loaded {len(excluded_keys)} excluded keys, {len(excluded_scales)} items with dropped scales.")
+    included_keys, include_entries = load_include_file(args.include_file)
+    if include_entries:
+        print(f"Loaded include file: {include_entries} entries "
+              f"({len(included_keys)} key forms after normalisation).")
+
+    metrics_filter = None
+    if args.metrics:
+        lookup = {k.lower(): k for k in metric_files}
+        metrics_filter = []
+        for name in args.metrics:
+            canon = lookup.get(name.strip().lower())
+            if canon is None:
+                raise SystemExit(f"Unknown metric '{name}'. Valid names: {', '.join(metric_files)}")
+            metrics_filter.append(canon)
 
     results = []
     all_discordant_records = []
@@ -727,13 +918,19 @@ def main():
 
     # Strictly evaluate only metrics specified in metric_files
     metrics = [m for m in metric_files.keys() if m in dataset and len(dataset[m]) > 0]
+    if metrics_filter:
+        missing = [m for m in metrics_filter if m not in metrics]
+        if missing:
+            print(f"Warning: requested metrics have no data and are skipped: {missing}")
+        metrics = [m for m in metrics if m in metrics_filter]
 
     for m in metrics:
         res = evaluate_sequence_with_sweeps(
             dataset, m, sequence,
             dimension_name=args.dimension,
             excluded_keys=excluded_keys,
-            excluded_scales=excluded_scales
+            excluded_scales=excluded_scales,
+            included_keys=included_keys
         )
 
         all_discordant_records.extend(res.get("discordant_records", []))
@@ -750,8 +947,8 @@ def main():
 
         results.append({
             "Metric": m,
-            # "Images": res["num_images"],
-            # "Pairs": res["total_pairs"],
+            "Images": res["num_images"],
+            "Pairs": res["total_pairs"],
             "Pairwise Accuracy %": res["strict_concordance"],
             "Tie Rate %": res["tie_rate_mean"],
             "AUC_z": res["aucc_zscore"],
