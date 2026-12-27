@@ -1,4 +1,10 @@
 .venv-*
+mind-the-glitch
+.omniglue_repo/
+
+**/*.tar.gz
+*.pdf
+logs/benchmark/**/runs/
 
 
 .DS_Store
