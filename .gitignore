@@ -52,3 +52,10 @@ scripts/evaluation/visualize_scores.py
 
 scripts/utils
 scripts/evaluation/migrate_bbox_cache.py
+
+# Large local artifacts and nested third-party clones (kept out of the repo)
+bbox-crop-fine-eval.tar.gz
+/omniglue/
+scripts/RL/SimpleTuner/
+scripts/sampling/amzn/SubjectDPO/
+debug.log
