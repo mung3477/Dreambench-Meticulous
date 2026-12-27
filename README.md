@@ -68,6 +68,7 @@ VLM(Visual-Language Model) 및 LLM을 호출하여 루브릭 생성, 정합성 �
     *   [`eval_dreambench_plus.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_dreambench_plus.py) / [`eval_dreambench_plus_efficient.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_dreambench_plus_efficient.py): DreamBench++ 기준 로컬 VLM 평가
     *   [`eval_viescore.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_viescore.py) / [`eval_viescore_efficient.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_viescore_efficient.py): VIEScore 프레임워크 기반 유사도 평가
     *   [`eval_qwen-reranker.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_qwen-reranker.py): Qwen3-VL-Reranker-2B를 활용한 레퍼런스-생성물 간 정합도 랭킹 평가
+    *   [`eval_qwen_embedding.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_qwen_embedding.py): Qwen3-VL-Embedding-8B를 활용한 레퍼런스-생성물 간 임베딩 코사인 유사도 평가 ([`utils/qwen3_vl_embedding.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/utils/qwen3_vl_embedding.py): Qwen 공식 임베더 래퍼)
     *   [`eval_clip.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_clip.py): 생성 이미지 세트 간 CLIP 유사도 일괄 측정
     *   [`eval_dino.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_dino.py): 생성 이미지 세트 간 DINO 유사도 일괄 측정
     *   [`eval_consistency.py`](file:///root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/eval_consistency.py): 생성 결과물 간 일관성(Consistency) 측정
@@ -90,6 +91,7 @@ VLM(Visual-Language Model) 및 LLM을 호출하여 루브릭 생성, 정합성 �
 *   [`requirements_sample.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_sample.txt): 이미지 생성 모델(Diffusers, FLUX-Kontext, FLUX-Klein, Qwen 등) 샘플링 패키지
 *   [`requirements_eval.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_eval.txt): VLM 추론, 루브릭 자동 생성 및 DreamBench++/구성성 평가용 패키지
 *   [`requirements_qwen-rereanker.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_qwen-rereanker.txt): Qwen3-VL-Reranker-2B 기반 이미지 랭킹 평가용 패키지
+*   [`requirements_qwen-embedding.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_qwen-embedding.txt): Qwen3-VL-Embedding-8B 기반 이미지 임베딩 유사도 평가용 패키지
 *   [`requirements_vllm.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_vllm.txt): vLLM 기반 VLM/LLM 고속 대량 추론 환경용 패키지
 *   [`requirements_clip-dino.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_clip-dino.txt): CLIP 및 DINOv2 백본 임베딩 유사도 측정 패키지
 
@@ -190,6 +192,7 @@ python3 scripts/evaluation/utils/calculate_aki.py \
 | **`.venv-FLUX-Kontext`** | **Python 3.12** (3.12.13) | [`requirements_sample.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_sample.txt) | FLUX-Kontext, FLUX-Klein, Qwen-Image-Edit 등 샘플링 |
 | **`.venv-niihau-11112`** | **Python 3.12** (3.12.13) | [`requirements_eval.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_eval.txt) | Qwen-VL 기반 루브릭 생성, DreamBench++, VIEScore 등 평가 |
 | **`.venv-qwen-reranker`**| **Python 3.10** (3.10.20) | [`requirements_qwen-rereanker.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_qwen-rereanker.txt) | Qwen3-VL-Reranker-2B 유사도 순위 평가 |
+| **`.venv-qwen-reranker`**| **Python 3.10** (3.10.20) | [`requirements_qwen-embedding.txt`](file:///root/Desktop/workspace/woosung/commercial-dreambench/requirements_qwen-embedding.txt) | Qwen3-VL-Embedding-8B 임베딩 코사인 유사도 평가 (동일 환경 재사용 가능) |
 | **`.venv-vllm`** | **Python 3.11** (3.11.15) | [`requirements_vllm.txt`](requirements_vllm.txt) | vLLM 기반 초고속 대량 추론 파이프라인 |
 | **`.venv-AKI`** | **Python 3.10** | OmniGlue / SuperPoint / DINOv2 | OmniGlue 기반 레퍼런스-생성물 키포인트 매칭 및 AKI/K_Gain 평가 |
 | *(CLIP/DINO 환경)* | **Python 3.11+** | [`requirements_clip-dino.txt`](requirements_clip-dino.txt) | CLIP 및 DINOv2 기반 임베딩 코사인 유사도 평가 (`TypeAlias` 지원 필요) |
