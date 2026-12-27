@@ -441,6 +441,57 @@ class DINOEvaluator:
         return [max(0.0, min(1.0, (s + 1.0) / 2.0)) for s in sims]
 
 
+class DINOv3Evaluator:
+    def __init__(self, model_name: str = "facebook/dinov3-vitb16-pretrain-lvd1689m", device: str = "cuda"):
+        from transformers import AutoModel, AutoImageProcessor
+        self.device = torch.device(device if torch.cuda.is_available() else "cpu")
+        print(f"[Init] Loading DINOv3 Model ({model_name}) on {self.device}...")
+        self.model = AutoModel.from_pretrained(model_name).to(self.device).eval()
+        self.processor = AutoImageProcessor.from_pretrained(model_name)
+
+    @torch.inference_mode()
+    def compute_similarity_batch(self, ref_crops: List[Image.Image], sdg_crops: List[Image.Image]) -> List[float]:
+        if not ref_crops or not sdg_crops:
+            return []
+
+        inputs_ref = self.processor(images=ref_crops, return_tensors="pt").to(self.device)
+        inputs_sdg = self.processor(images=sdg_crops, return_tensors="pt").to(self.device)
+
+        out_ref = self.model(**inputs_ref)
+        out_sdg = self.model(**inputs_sdg)
+
+        # DINOv3 emits [CLS, register tokens..., patch tokens...]: index 0 is the CLS token.
+        ref_cls = F.normalize(out_ref.last_hidden_state[:, 0, :], p=2, dim=-1)
+        sdg_cls = F.normalize(out_sdg.last_hidden_state[:, 0, :], p=2, dim=-1)
+
+        sims = (ref_cls * sdg_cls).sum(dim=-1).cpu().tolist()
+        return [max(0.0, min(1.0, (s + 1.0) / 2.0)) for s in sims]
+
+
+class DreamSimEvaluator:
+    def __init__(self, dreamsim_type: str = "ensemble", device: str = "cuda"):
+        from dreamsim import dreamsim
+        self.device = torch.device(device if torch.cuda.is_available() else "cpu")
+        self.dreamsim_type = dreamsim_type
+        print(f"[Init] Loading DreamSim Model ({dreamsim_type}) on {self.device}...")
+        self.model, self.preprocess = dreamsim(pretrained=True, dreamsim_type=dreamsim_type, device=self.device)
+
+    @torch.inference_mode()
+    def compute_similarity_batch(self, ref_crops: List[Image.Image], sdg_crops: List[Image.Image]) -> List[float]:
+        if not ref_crops or not sdg_crops:
+            return []
+
+        ref_batch = torch.cat([self.preprocess(c) for c in ref_crops], dim=0).to(self.device)
+        sdg_batch = torch.cat([self.preprocess(c) for c in sdg_crops], dim=0).to(self.device)
+
+        # model(...) returns a distance; use embeddings so that cosine similarity is comparable to CLIP/DINO.
+        ref_embed = self.model.embed(ref_batch)
+        sdg_embed = self.model.embed(sdg_batch)
+
+        sims = F.cosine_similarity(ref_embed, sdg_embed, dim=-1).cpu().tolist()
+        return [max(0.0, min(1.0, (s + 1.0) / 2.0)) for s in sims]
+
+
 class QwenRerankerEvaluator:
     """Evaluates crop pairs using Qwen3-VL-Reranker-2B via CrossEncoder."""
     def __init__(self, model_name: str = "Qwen/Qwen3-VL-Reranker-2B", device: str = "cuda", reverse_image_order: bool = False):
@@ -655,10 +706,14 @@ def format_vllm_judge_prompt(model_family: str, prompt_text: str, reverse_order:
             f"<|im_start|>assistant\n"
         )
     elif model_family == "glm":
+        # GLM-4V chat template for vLLM:
+        # [<|beginning_of_assistant|>]{prompt}{referrer}{image_url}[|endofblock|][|assistant|]
         return (
-            f"[gMASK]<sop><|user|>\n{effective_prompt}\n"
-            f"{img1_label}\n<|begin_of_image|><|end_of_image|>\n"
-            f"{img2_label}\n<|begin_of_image|><|end_of_image|><|assistant|>\n"
+            "[<|beginning_of_assistant|>]{"
+            + effective_prompt + "}"
+            + "{"
+            + img1_label + "{<|image_url|>}"
+            + img2_label + "{<|image_url|>}[|endofblock|][|assistant|]"
         )
     else:
         return (
@@ -1319,6 +1374,8 @@ def run_bbox_crop_evaluation(
     reranker_model: str = "Qwen/Qwen3-VL-Reranker-2B",
     judge_prompt: str = "prompts/user_prompt_evaluate_with_crops.txt",
     anchor_cache_dir: str = "outputs/visual_likert_anchors",
+    dinov3_model: str = "facebook/dinov3-vitb16-pretrain-lvd1689m",
+    dreamsim_type: str = "ensemble",
     bbox_margin: float = 0.15,
     min_crop_size: int = 224,
     crop_upscale_factor: float = 1.0,
@@ -1377,6 +1434,10 @@ def run_bbox_crop_evaluation(
         evaluators["clip"] = CLIPEvaluator()
     if "dino" in clean_metrics:
         evaluators["dino"] = DINOEvaluator()
+    if "dinov3" in clean_metrics:
+        evaluators["dinov3"] = DINOv3Evaluator(model_name=dinov3_model)
+    if "dreamsim" in clean_metrics:
+        evaluators["dreamsim"] = DreamSimEvaluator(dreamsim_type=dreamsim_type)
     if "qwen_reranker" in clean_metrics:
         evaluators["qwen_reranker"] = QwenRerankerEvaluator(
             model_name=reranker_model,
@@ -1836,9 +1897,11 @@ def parse_args():
         "--metrics",
         nargs="*",
         default=["clip", "dino"],
-        choices=["clip", "dino", "qwen_reranker", "ours", "visual-likert-scale_qwen_reranker", "visual-likert-scale_ref-distorted_qwen_reranker", "visual-likert-scale_crop-distorted_qwen_reranker", "visual-likert-scale_vlm", "none"],
+        choices=["clip", "dino", "dinov3", "dreamsim", "qwen_reranker", "ours", "visual-likert-scale_qwen_reranker", "visual-likert-scale_ref-distorted_qwen_reranker", "visual-likert-scale_crop-distorted_qwen_reranker", "visual-likert-scale_vlm", "none"],
         help="Metrics to evaluate"
     )
+    parser.add_argument("--dinov3_model", type=str, default="facebook/dinov3-vitb16-pretrain-lvd1689m", help="Model backbone for DINOv3 evaluation (default: facebook/dinov3-vitb16-pretrain-lvd1689m)")
+    parser.add_argument("--dreamsim_type", type=str, default="ensemble", help="DreamSim model type (ensemble, dino_vitb16, clip_vitb32, open_clip_vitb32, dinov2_vitb14, synclr_vitb16)")
     parser.add_argument("-c", "--category", "--categories", dest="categories", nargs="*", default=None, help="Filter evaluation to specific categories")
     parser.add_argument("-a", "--asin", "--asins", dest="asins", nargs="*", default=None, help="Filter evaluation to specific ASINs")
     parser.add_argument("--skip_if_done", action="store_true", help="Skip execution if all target evaluation items are already done")
@@ -2001,6 +2064,8 @@ def main():
         reranker_model=args.reranker_model,
         judge_prompt=args.judge_prompt,
         anchor_cache_dir=args.anchor_cache_dir,
+        dinov3_model=args.dinov3_model,
+        dreamsim_type=args.dreamsim_type,
         bbox_margin=args.bbox_margin,
         min_crop_size=args.min_crop_size,
         crop_upscale_factor=args.crop_upscale,

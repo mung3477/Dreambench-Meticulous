@@ -19,14 +19,14 @@ from transformers import AutoProcessor, pipeline, AutoModelForMaskGeneration
 
 def main():
     parser = argparse.ArgumentParser(description="Diptych generation benchmark script for AMZN dataset")
-    parser.add_argument('--data_dir', type=str, default='/root/Desktop/workspace/woosung/AMZN-review-2023/detail_benchmark/greedy')
-    parser.add_argument('--samples_dir', type=str, default='/root/Desktop/workspace/woosung/commercial-dreambench/samples/diptych-amzn')
+    parser.add_argument('--data_dir', type=str, default='/root/Desktop/workspace/woosung/commercial-dreambench/assets/data/amzn')
+    parser.add_argument('--samples_dir', type=str, default='/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn/diptych')
     parser.add_argument('--category', type=str, default=None, help="Process only a specific category folder (e.g. raw_meta_Appliances)")
     parser.add_argument('--product', type=str, default=None, help="Process only a specific product ASIN")
     parser.add_argument('--attn_enforce', type=float, default=1.3)
     parser.add_argument('--ctrl_scale', type=float, default=0.95)
-    parser.add_argument('--width', type=int, default=768)
-    parser.add_argument('--height', type=int, default=768)
+    parser.add_argument('--width', type=int, default=1024)
+    parser.add_argument('--height', type=int, default=1024)
     parser.add_argument('--pixel_offset', type=int, default=8)
     parser.add_argument('--seed', type=int, default=12)
     parser.add_argument('--skip_existing', type=str, default="True", help="Skip existing files ('True' or 'False')")
@@ -157,7 +157,7 @@ def main():
         )
     pipe.transformer.set_attn_processor(new_attn_procs)
 
-    for task in tqdm(to_generate, desc="Generating images"):
+    for task in tqdm(to_generate[::-1], desc="Generating images"):
         category = task['category']
         asin = task['asin']
         ref_image_path = task['ref_image_path']

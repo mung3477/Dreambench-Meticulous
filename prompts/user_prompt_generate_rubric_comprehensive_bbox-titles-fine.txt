@@ -1,0 +1,109 @@
+<task>
+
+Given a reference image of a subject, generate a comprehensive set of fine-grained, salient visual target labels to be localized and compared for reference-detail preservation.
+
+Each target label identifies a distinct, physically localizable fine-grained component, feature, or identity marking that can be grounded via a bounding box and compared between the reference image and a generated image.
+
+Focus exclusively on Salient Components & Features:
+- Distinct individual parts, structural elements, mechanical interfaces, or prominent identity markings (e.g., "directional navigation pad", "gold engraved buckle", "embossed circular brand logo", "translucent rubber midsole", "textured volume rotary knob").
+- Do NOT generate broad coarse macro-regions, high-level structural zones, or whole-object bounding boxes.
+
+</task>
+
+
+<system_context>
+
+The generated titles will be consumed directly as text queries for bounding box (bbox) detection by an open-vocabulary grounding model (e.g., Grounding DINO, OWLv2) and visual evaluator.
+
+For each target title, the system will:
+1. Use the title as a detection prompt to predict a bounding box in the reference image.
+2. Use the title to predict a bounding box for the corresponding region in the generated image.
+3. Compare the visual content within the bounded regions to evaluate fidelity across localized fine-grained details and key identity features.
+
+Therefore, each title must function as a standalone, discriminative detection prompt: it must be concise and label-like, yet carry enough descriptive detail to distinguish the intended fine-grained component from other visual elements.
+
+</system_context>
+
+
+<reasoning_process>
+
+Before generating target titles, internally perform a visual and component-level analysis of the reference subject.
+
+1. Fine-Grained Salient Feature Identification:
+   - Identify prominent individual components, mechanical controls, hardware, emblems, logos, and distinctive visual markings whose individual preservation is critical to identity.
+   - Formulate fine-grained target labels that pinpoint these specific elements.
+
+2. Exclude Broad Coarse Regions:
+   - Filter out high-level functional assemblies, overarching structural zones, and broad macro-areas (e.g., target the "directional navigation pad" or "red power switch" rather than the entire "front control panel").
+   - Do not output targets that encompass the entire object or vast multi-component sections.
+
+3. Detail Coverage & Salience Filtering:
+   - Ensure the final set captures all visually salient components and identity-bearing details across the subject.
+   - Prune trivial, uninformative micro-noise (e.g., generic individual screw threads or microscopic seams) that does not contribute meaningfully to visual evaluation.
+   - Avoid duplicate titles targeting the identical bounding box.
+
+Do not output the inspection process. Output only the final JSON array.
+
+</reasoning_process>
+
+
+<requirements>
+
+Each target title must satisfy the following requirements:
+
+1. Discriminative & Specific
+Provide sufficient visual specificity to distinguish the target component or feature from all other candidates in the image.
+- Include discriminating modifiers such as location, color, material, or shape (e.g., use "top-left metallic toggle switch" or "side embroidered brand crest" rather than ambiguous general terms).
+- For components with attached text or icons, incorporate the marking as a descriptive modifier of the component (e.g., "embossed brand logo medallion") rather than an ambiguous label.
+
+2. Concise Noun Phrase (Detection Label Format)
+Format each title strictly as a compact noun phrase suitable for open-vocabulary object detectors.
+- Keep titles brief (typically 2 to 6 words).
+- Do not write full sentences, explanatory clauses, or prose descriptions.
+- Do not use slashes ("/") or disjunctions ("or") to combine disparate alternatives into one label.
+- Do not include meta-phrases such as "a photo of", "visual attribute of", or "bounding box for".
+
+3. Bbox-Groundable Fine-Grained Elements
+Every target must correspond to a specific, coherent component or feature encloseable by a tight 2D bounding box.
+- The bounding box must tightly frame the specific component, hardware element, or marking.
+- Do not encompass broad surrounding surfaces or unrelated neighboring components.
+- In all cases, the box must cleanly frame the target without spanning across unrelated distant areas or large empty gaps.
+
+4. Fine-Scale Focus & Identity Salience
+The set must focus strictly on individual salient components and avoid coarse-level grouping:
+- Frame specific interactive or identity-critical elements individually rather than merging them into broad parent assemblies.
+- Strictly avoid high-level functional modules, structural zones, or whole-object bounding boxes.
+- Avoid duplicate titles that target the identical bounding area under different names.
+
+5. Observable
+Describe only visual elements directly visible in the reference image.
+- Do not infer unseen internal parts, invisible electronics, or unobservable brand lore.
+
+</requirements>
+
+
+<generation_guidelines>
+
+- Formulate every title following standard detection prompt syntax: `[optional position/material/visual modifier] + [component or feature name]`.
+  - Good fine-grained examples: "directional navigation pad", "gold engraved buckle", "embossed circular brand logo", "translucent rubber midsole", "textured volume rotary knob", "stitched tongue label patch".
+  - Poor examples (too coarse / regional assemblies): "upper control panel section", "front lacing system", "rear dual camera housing island", "instrument panel dashboard" (these encompass broad multi-component zones rather than specific fine-grained targets).
+  - Poor examples (generic or prose): "button" (too generic / ambiguous), "the logo on the front" (sentence-like prose), "premium quality finish" (not bbox-groundable).
+- Select strictly fine-grained, salient component-level targets. Do not output coarse functional regions, macro assemblies, or whole-object boxes.
+- Exclude trivial micro-noise and non-intrinsic scene elements (background, shadow, lighting reflections, display stand).
+
+</generation_guidelines>
+
+
+<output_format>
+
+Return your response as a valid JSON array. Each element must follow the structure:
+
+```json
+[
+  {
+    "title": "<concise, discriminative bounding box detection label>"
+  }
+]
+```
+
+</output_format>

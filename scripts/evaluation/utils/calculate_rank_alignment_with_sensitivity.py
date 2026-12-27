@@ -133,7 +133,7 @@ metric_files = {
     # "CLIP_bbox-crop": "clip_bbox-crop_results.json",
     # "DINO_bbox-crop": "dino_bbox-crop_results.json",
     # "Qwen-Reranker_bbox-crop": "qwen_reranker_bbox-crop_results.json",
-    "Ours": "ours-Qwen3-VL-8B-Instruct_area-weighted_bbox-crop_results.json",
+    "Ours-area-weighted": "ours-Qwen3-VL-8B-Instruct_area-weighted_bbox-crop_results.json",
     "Ours-original": "ours-Qwen3-VL-8B-Instruct_bbox-crop_results.json",
     "Ours-grid-crop": "ours-Qwen3-VL-8B-Instruct_grid-crop_results.json",
     # "Qwen3-VL-8B_bbox-crop_reversed": "ours-Qwen3-VL-8B-Instruct_image-reversed_bbox-crop_results.json",

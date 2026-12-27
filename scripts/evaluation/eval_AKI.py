@@ -279,7 +279,7 @@ def main():
     else:
         models = [
             d for d in os.listdir(args.samples_dir)
-            if os.path.isdir(os.path.join(args.samples_dir, d)) and d not in ['deprecated']
+            if os.path.isdir(os.path.join(args.samples_dir, d)) and d not in ['deprecated', 'noised-0.375x_masked-dino-adaptive_height-ratio-1.0_timestep-10', 'noised-0.875x_masked-dino-adaptive_height-ratio-1.0_timestep-10']
         ]
 
     models = sorted(list(set(models)))

@@ -27,7 +27,10 @@ DEFAULT_MODELS = [
     "flux-kontext",
     "qwen-image-edit",
     "gpt-image-2-high",
-    "ominicontrol"
+    "ominicontrol",
+    "flowfixer-qwen-image-edit",
+    "flowfixer-flux-kontext",
+    "flowfixer-flux-klein"
 ]
 
 DEFAULT_RATING_DIR = "/root/Desktop/workspace/woosung/commercial-dreambench/rating/amzn"

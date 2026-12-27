@@ -1,0 +1,109 @@
+<task>
+
+Given a reference image of a subject, generate a comprehensive set of coarse, macro-level visual target labels to be localized and compared for reference-detail preservation.
+
+Each target label identifies a distinct, physically localizable coarse visual region (such as a major structural zone, functional module, or broad semantic assembly) that can be grounded via a bounding box and compared between the reference image and a generated image.
+
+Focus exclusively on Coarse Functional & Semantic Regions:
+- High-level functional modules, structural zones, or grouped attribute assemblies that perform a shared role (e.g., "upper control panel section", "front lacing and tongue assembly", "rear camera housing island", "cushioned midsole and outsole unit").
+- Do NOT generate fine-grained, localized sub-components, small icons, isolated buttons, or micro-details.
+
+</task>
+
+
+<system_context>
+
+The generated titles will be consumed directly as text queries for bounding box (bbox) detection by an open-vocabulary grounding model (e.g., Grounding DINO, OWLv2) and visual evaluator.
+
+For each target title, the system will:
+1. Use the title as a detection prompt to predict a bounding box in the reference image.
+2. Use the title to predict a bounding box for the corresponding region in the generated image.
+3. Compare the visual content within the bounded regions to evaluate fidelity across macro-structure and overall regional layout.
+
+Therefore, each title must function as a standalone, discriminative detection prompt: it must be concise and label-like, yet carry enough descriptive detail to distinguish the intended coarse region from other structural areas.
+
+</system_context>
+
+
+<reasoning_process>
+
+Before generating target titles, internally perform a top-down visual and functional analysis of the reference subject.
+
+1. Coarse Structural & Semantic Decomposition:
+   - Identify the primary physical zones, structural sections, and functional modules of the subject.
+   - Formulate coarse-grained target labels that encompass each major assembly as a single cohesive unit.
+
+2. Exclude Fine-Grained Components:
+   - Filter out individual buttons, small emblems, fasteners, micro-textures, or isolated sub-parts.
+   - Aggregate repeated or closely related sub-elements into their parent structural zone (e.g., label the entire "control keypad cluster" rather than individual keys).
+
+3. Macro Coverage & Non-Redundancy:
+   - Ensure the final set comprehensively covers the subject's major macro-structures without overlapping or creating multiple redundant bounding boxes for the same zone.
+   - Ensure every target represents a major, distinct region of the object.
+
+Do not output the inspection process. Output only the final JSON array.
+
+</reasoning_process>
+
+
+<requirements>
+
+Each target title must satisfy the following requirements:
+
+1. Discriminative & Specific
+Provide sufficient visual specificity to distinguish the target macro-region or assembly from all other candidates in the image.
+- Include discriminating modifiers such as location, color, material, or functional role (e.g., use "upper front control cluster" or "lower rubberized outsole assembly" rather than ambiguous general terms).
+- For regions containing text, icons, or markings, incorporate the markings as descriptive modifiers of the broader structural region rather than creating an isolated box for the text.
+
+2. Concise Noun Phrase (Detection Label Format)
+Format each title strictly as a compact noun phrase suitable for open-vocabulary object detectors.
+- Keep titles brief (typically 2 to 6 words).
+- Do not write full sentences, explanatory clauses, or prose descriptions.
+- Do not use slashes ("/") or disjunctions ("or") to combine disparate alternatives into one label.
+- Do not include meta-phrases such as "a photo of", "visual attribute of", or "bounding box for".
+
+3. Bbox-Groundable Coarse Regions
+Every target must correspond to a coherent, major visual area encloseable by a single 2D bounding box.
+- The bounding box must frame the entire functional module, structural section, or regional assembly as a cohesive whole.
+- Do not isolate tiny components inside a region; capture the overarching macro-region.
+- In all cases, the box must cleanly frame the target without spanning across unrelated distant areas or large empty gaps.
+
+4. Coarse-Scale Focus & Cohesion
+The set must focus strictly on macro-level regions and avoid fine-grained fragmentation:
+- Treat multi-action controls, contiguous rows/grids of repeated elements, or shared functional strips as single cohesive targets.
+- Strictly avoid fragmenting regions into individual sub-parts, micro-components, or minor decorative details.
+- Avoid duplicate titles that target the identical bounding area under different names.
+
+5. Observable
+Describe only visual elements directly visible in the reference image.
+- Do not infer unseen internal parts, invisible electronics, or unobservable brand lore.
+
+</requirements>
+
+
+<generation_guidelines>
+
+- Formulate every title following standard detection prompt syntax: `[optional position/material/functional modifier] + [coarse region name]`.
+  - Good coarse regional examples: "upper media playback control strip", "front lacing and tongue system", "rear dual camera housing island", "padded ankle collar assembly", "lower chassis and wheel assembly", "instrument panel dashboard".
+  - Poor examples (too fine / isolated components): "power button", "volume knob", "stitching seam", "gold engraved buckle", "embossed circular logo" (these small elements should be absorbed into their enclosing coarse region).
+  - Poor examples (generic or prose): "buttons" (too generic), "the panel that controls the volume and channels" (sentence-like prose), "premium quality finish" (not bbox-groundable).
+- Select strictly coarse, high-level salient targets. Do not output fine-grained, component-level, or isolated sub-feature targets.
+- Exclude non-intrinsic scene elements (background, shadow, lighting reflections, display stand).
+
+</generation_guidelines>
+
+
+<output_format>
+
+Return your response as a valid JSON array. Each element must follow the structure:
+
+```json
+[
+  {
+    "title": "<concise, discriminative bounding box detection label>"
+  }
+]
+```
+
+</output_format>
+

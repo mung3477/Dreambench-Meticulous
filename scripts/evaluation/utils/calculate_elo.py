@@ -28,8 +28,25 @@ DEFAULT_MODELS = [
     "qwen-image-edit",
     "diptych",
     "gpt-image-2-high",
-    "ominicontrol"
+    "ominicontrol",
+    "flowfixer-qwen-image-edit",
+    "flowfixer-flux-kontext",
+    "flowfixer-flux-klein"
 ]
+
+# Mapping from raw model directory/key names to formatted display names in the plot.
+# Change the dictionary values to customize how each model name appears in the figure.
+MODEL_DISPLAY_NAMES = {
+    "flux-kontext": "Flux.1-Kontext[dev]",
+    "flux-klein": "Flux.2-Klein-9B",
+    "qwen-image-edit": "Qwen-Image-Edit-2511",
+    "diptych": "Diptych Generation",
+    "gpt-image-2-high": "GPT-Image-2[High]",
+    "ominicontrol": "Ominicontrol",
+    "flowfixer-qwen-image-edit": "Flowfixer-Qwen-Image-Edit-2511",
+    "flowfixer-flux-kontext": "Flowfixer-Flux.1-Kontext[dev]",
+    "flowfixer-flux-klein": "Flowfixer-Flux.2-Klein-9B",
+}
 DEFAULT_RATING_DIR = "/root/Desktop/workspace/woosung/commercial-dreambench/rating/amzn"
 DEFAULT_RESULTS_FILENAME = "ours-Qwen3-VL-8B-Instruct_bbox-crop_results.json"
 SCALE = 400.0  # Elo scale constant
@@ -370,14 +387,19 @@ def plot_elo_bars(
     else:
         xerr = None
 
-    # Styling settings reminiscent of OpenAI / LMSYS / Anthropic technical reports
-    fig_height = max(4.0, len(models) * 0.75 + 1.5)
-    fig, ax = plt.subplots(figsize=(10, fig_height), dpi=dpi)
+    # Configure font family to Times New Roman with serif fallback to match academic paper style
+    plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["Times New Roman", "DejaVu Serif", "Times", "Liberation Serif", "serif"]
+    plt.rcParams["mathtext.fontset"] = "stix"
+
+    # Styling calibrated to match table height side-by-side in paper layout (~9 models)
+    fig_height = max(3.0, len(models) * 0.40 + 0.4)
+    fig, ax = plt.subplots(figsize=(7.5, fig_height), dpi=dpi)
 
     y_pos = np.arange(len(sorted_models))
 
-    # Color palette: top model in primary highlight (deep modern blue), rest in slate gray
-    colors = ["#e3ecf0"] * len(sorted_models)
+    # Color palette: top model highlighted in primary deep navy/slate, other models in discernible steel-blue
+    colors = ["#cbdce6"] * len(sorted_models)
     colors[-1] = "#1e475e"  # Highlight rank 1
 
     bars = ax.barh(
@@ -386,86 +408,82 @@ def plot_elo_bars(
         xerr=xerr,
         align="center",
         color=colors,
-        alpha=0.88,
-        edgecolor="none",
-        height=0.42,
-        capsize=4.5 if has_valid_ci else 0,
-        error_kw={"elinewidth": 1.2, "ecolor": "#1F2937", "capthick": 1.4},
+        alpha=0.92,
+        edgecolor="#70889b",
+        linewidth=0.6,
+        height=0.40,
+        capsize=3.5 if has_valid_ci else 0,
+        error_kw={"elinewidth": 1.1, "ecolor": "#111827", "capthick": 1.2},
         zorder=3,
     )
 
-    # Spacing and limits
+    # Spacing and limits - tighten right margin to maximize bar width
     min_x = np.nanmin(sorted_ci_low) if has_valid_ci else np.min(sorted_ratings)
     max_x = np.nanmax(sorted_ci_high) if has_valid_ci else np.max(sorted_ratings)
-    padding = (max_x - min_x) * 0.18 if (max_x > min_x) else 50.0
-    x_lim_left = max(0, min_x - padding)
-    x_lim_right = max_x + padding * 1.5
+    span = (max_x - min_x) if (max_x > min_x) else 50.0
+    x_lim_left = max(0, min_x - span * 0.08)
+    x_lim_right = max_x + span * 0.07
     ax.set_xlim(x_lim_left, x_lim_right)
-    ax.set_ylim(-0.6, len(sorted_models) - 0.4)
+    ax.set_ylim(-0.5, len(sorted_models) - 0.4)
 
     # Format ticks and labels
-    # ax.set_yticks(y_pos)
-    # ax.set_yticklabels(sorted_models, fontsize=14, fontweight="medium", color="#1F2937")
     ax.set_yticks([])
-    ax.tick_params(axis="x", labelsize=14, colors="#4B5563")
+    ax.tick_params(axis="x", labelsize=11.5, colors="#1F2937", pad=4)
     ax.tick_params(axis="y", length=0)
 
     # Clean borders (spines)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_visible(False)
-    ax.spines["bottom"].set_color("#CBD5E1")
-    ax.spines["bottom"].set_linewidth(1.0)
+    ax.spines["bottom"].set_color("#64748B")
+    ax.spines["bottom"].set_linewidth(0.9)
 
     # Subtle vertical grid behind bars
-    ax.xaxis.grid(True, linestyle="--", linewidth=0.7, color="#E2E8F0", zorder=0)
+    ax.xaxis.grid(True, linestyle="--", linewidth=0.6, color="#CBD5E1", zorder=0)
     ax.set_axisbelow(True)
 
-    # Value annotations at end of bars
+    # Value annotations and model labels
     for idx, (model, val, y) in enumerate(zip(sorted_models, sorted_ratings, y_pos)):
-        # Put model name directly above the bar, aligned to the left of the plot
+        display_name = MODEL_DISPLAY_NAMES.get(model, model)
+
+        # Model name placed with clear clearance above the bar, without bolding
         ax.text(
-            x_lim_left,
-            y + 0.22,
-            model,
-            fontsize=12,
-            fontweight="bold",
-            color="#1F2937",
+            x_lim_left + span * 0.012,
+            y + 0.25,
+            display_name,
+            fontsize=10.5,
+            fontweight="normal",
+            color="#0F172A",
             va="bottom",
-            ha="left"
+            ha="left",
+            zorder=4,
         )
 
-        if has_valid_ci:
-            err_plus = sorted_ci_high[idx] - val
-            err_minus = val - sorted_ci_low[idx]
-            label_text = f" {val:.1f}\n(-{err_minus:.1f}, +{err_plus:.1f})"
-            annot_x = sorted_ci_high[idx]
-        else:
-            label_text = f" {val:.1f}"
-            annot_x = val
+        annot_x = sorted_ci_high[idx] if has_valid_ci else val
+        label_text = f" {val:.0f}"
 
-        font_weight = "bold" if idx == len(sorted_models) - 1 else "normal"
-        text_color = "#1E40AF" if idx == len(sorted_models) - 1 else "#1F2937"
+        is_top = (idx == len(sorted_models) - 1)
+        font_weight = "bold" if is_top else "normal"
+        text_color = "#1e475e" if is_top else "#1F2937"
         ax.text(
             annot_x,
             y,
             label_text,
             va="center",
             ha="left",
-            fontsize=9.5,
+            fontsize=10.5,
             color=text_color,
             fontweight=font_weight,
             zorder=4,
         )
 
-    # Titles and labels
-    ax.set_xlabel("Bradley-Terry Elo Rating (Mean Anchor = 1000)", fontsize=11, color="#374151", labelpad=10)
-    ax.set_title(title, fontsize=16, fontweight="bold", color="#111827", pad=16, loc="left")
+    # Axis label (title omitted to reclaim vertical space for plot body and match table height)
+    ax.set_xlabel("Bradley-Terry Elo Rating (Mean Anchor = 1000)", fontsize=12.0, color="#0F172A", labelpad=8)
 
     # Add reference line at ANCHOR
-    ax.axvline(1000.0, color="#94A3B8", linestyle=":", linewidth=1.1, zorder=1)
+    ax.axvline(1000.0, color="#94A3B8", linestyle=":", linewidth=1.0, zorder=1)
 
-    plt.tight_layout()
+    plt.tight_layout(pad=0.3)
 
     # Ensure parent dir exists
     plot_dir = os.path.dirname(output_path)
