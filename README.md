@@ -218,3 +218,66 @@ python3 scripts/evaluation/utils/calculate_aki.py \
 *   **운영체제 (OS)**: Ubuntu 20.04.2 LTS (Focal Fossa)
 *   **리눅스 커널 (Kernel)**: `5.15.0-186-generic`
 *   **CPU**: Intel(R) Xeon(R) Gold 6336Y CPU @ 2.40GHz
+
+> [!NOTE]
+> 이 절은 **이전 A100 서버** 기준 기록입니다. 현재 실험 서버는 **8× NVIDIA H100 80GB (HBM3), 드라이버 580.105.08, CUDA 13.0, Ubuntu 24.04.1 LTS** 머신이며, 이 머신의 로컬 아티팩트·캐시 지도는 아래 절을 참조하세요.
+
+---
+
+## 💾 H100 서버 로컬 아티팩트·캐시 지도 및 재현 가이드
+
+이 저장소가 `/home/gpuuser/woosung/Dreambench-Meticulous`에 클론된 H100 서버 기준, **git 추적 제외(gitignore)된 대용량 산출물·캐시**의 위치와 생성 주체 지도입니다. 다른 서버(또는 다른 에이전트)에서 동일 실험을 이어서 하거나 재현할 때 이 절을 먼저 읽으세요.
+
+### 1. 경로 개요
+
+| 경로 | 역할 | 비고 |
+|---|---|---|
+| `/home/gpuuser/woosung/Dreambench-Meticulous` | git 저장소(코드) + 소규모 로컬 산출물 | `outputs/`(~2.5M), `rating/`(~32M, 2,233개 JSON), `logs/benchmark/runtime-full/`, `.venv-*` |
+| `/dataset/woosung/Dreambench-Meticulous` | 대용량 데이터 루트 (~22G, **git 저장소 아님**) | 평가 스크립트들의 절대경로 기본값이 이 트리를 향함 |
+| `/dataset/woosung/models` | 전 모델 가중치 | 저장소 루트의 `models` symbolic link가 이 경로를 가리킴 |
+| `/dataset/woosung/Dreambench-plus` | DreamBench++ 원본/평가 데이터 | `scripts/evaluation/build_pairs_dreambench_plus.py --dataset_root` 기본값 |
+| `/dataset/woosung/{hf_cache,hf_datasets,uv_cache}` | HF / uv 캐시 | 오프라인 재실행 시 재사용 |
+
+### 2. `/dataset/woosung/Dreambench-Meticulous` (대용량 트리)
+
+| 하위 경로 | 크기 | 내용 | 생성 주체 / 복원 방법 |
+|---|---|---|---|
+| `assets/data/amzn/` | (assets 전체 253M) | ASIN별 `reference.jpg` + `variation_*.jpg`, `category_keywords.json`, `dataset_stats.{json,html}` | 원본 데이터셋. **복원**: 위 Dataset Setup 절의 HF dataset 다운로드(`mung3477/Dreambench-Meticulous`) 또는 이 머신으로부터 rsync. 생성 코드는 이 저장소에 없음(`scripts/dataset-generation`은 gitignore 대상이며 현재 워크스페이스에도 부재) |
+| `assets/rubrics/amzn{,-coarse,-fine}/` | 〃 | ASIN별 rubric JSON 3종 세트(coarse/fine/기본) | `scripts/evaluation/generate_rubrics_efficient.py` + `prompts/user_prompt_generate_rubric_comprehensive_bbox-titles{,-coarse,-fine}.txt`. ⚠️ 스크립트 기본 `--data_dir`가 구 머신 경로(`/root/Desktop/workspace/woosung/commercial-dreambench/assets/data/amzn`)이므로 실행 시 반드시 오버라이드 |
+| `samples/amzn/<8종 모델>/` | ~3.6G | flux-klein, flux-kontext, GPT-image-2, qwen-image-edit, diptych, ominicontrol 및 `*_refined` 생성 결과 | `scripts/sampling/amzn/`의 생성 스크립트: `flux-klein.py`, `flux_kontext_generation.py`, `gpt_generation.py`, `QWEN-Image-Edit_generation.py`, `qwen-image.py`, `diptych_generation.py`, `download_ominicontrol.py`, `*_seed_study.py`, `sample_all_beauty_flux.py` |
+| `samples/amzn_distorted/<flux-klein, flux-kontext, qwen-image-edit>/` | ~5.0G | 왜곡 SDG 샘플(`noised-*` 하위 디렉토리) | `scripts/sampling/amzn/sample_distorted-SDG_*.py` (원본 왜곡 생성: `scripts/distortion/noise_denoise_amzn_variation_masked_batch.py`) |
+| `samples/amzn/{klein,kontext,qwenedit}_refined/` | ~1.5G | SubjectDPO 학습 후 refined 모델 샘플 | `scripts/sampling/amzn/SubjectDPO/` (서드파티 클론 — §4 참조, 로컬 미커밋 작업 포함) |
+| `outputs/bbox_crop_eval/` | 11G | 메트릭별 평가 실행 결과(날짜 스탬프 디렉토리) + `stress-test/`, `stress-test-fullpool/flux-klein/cache_*.json`(17개 조건 캐시 + `cache_build_report.json`) | `scripts/evaluation/evaluate_bbox-crop_efficient.py`(`--output_dir` 기본값이 이 경로). stress 캐시: `scripts/evaluation/stress-test/build_stress_runtime_caches.py`, `build_fullpool_stress_caches.py` — 두 스크립트 모두 **REPO_ROOT 상대 경로**라서 실행.cwd에 따라 저장 위치가 갈릴 수 있음(현재는 이 트리에 존재) |
+| `outputs/bbox_crop_{fine,coarse}_eval/`, `outputs/bbox_overlay_eval/` | 891M / 873M / 527M | fine·coarse·overlay 평가 실행 결과 | 같은 평가 스크립트의 변형 실행. fine 실행의 스냅샷이 저장소 루트 `bbox-crop-fine-eval.tar.gz`(400M, gitignore) |
+| `outputs/{spatial-patch-swap*,sdg-spatial-swap*}_2026-11-15/` | ~1.3G | spatial patch swap 스트레스 실행 결과 | `scripts/evaluation/stress-test/build_spatial_patch_swap.py` 및 관련 analyze/run 스크립트 |
+| `fineonly-rubrics.tar.gz` | 288K | `assets/rubrics/amzn-fine/` 아카이브 | - |
+
+### 3. 저장소 루트의 gitignore된 로컬 산출물
+
+*   `outputs/`: `human-agreed-stress_2026-11-16/`(pairacc CI, bootstrap config, rank alignment, localization), `crop-size-ladder-human-pool_2026-11-16/`, `crop-size-method-comparison_2026-11-16/`, `natural-occlusion-verifier-32b-conservative*` 실행 로그, `dreambench-plus_analysis/correlations_object_category.csv`, `bbox_crop_score_demo/`
+*   `rating/` (2,233개 JSON): `amzn/`, `amzn_distorted/`, `dreambench-plus/`의 모델별 `*_results.json`, `ocr_cache/`(`scripts/evaluation/eval_ocr.py` 생성), `stress-test{,-fullpool}/`
+*   `logs/benchmark/runtime-full/`: `bench_runtime_full.py`의 manifest/table JSON + `table2_ablation_*.md`(**md만 커밋됨**)
+*   `.venv-*`: 환경별 가상환경(README 의존성 표 참조), `debug.log`
+
+### 4. gitignore된 서드파티 클론 (로컬 전용 — push 되지 않음)
+
+| 경로 | upstream @ 커밋 | 로컬 상태 |
+|---|---|---|
+| `omniglue/` | `google-research/omniglue` @ `4826503` | dirty 3개 파일 |
+| `scripts/RL/SimpleTuner/` | `bghira/SimpleTuner` @ `3f8891ba` (blob:none partial clone) | clean |
+| `scripts/sampling/amzn/SubjectDPO/` | `chaehunshin/SubjectDPO` @ `3fefac6` | **dirty 30개 + `dataset/` 2.9G — 미커밋 로컬 작업 포함. 서버 이관 시 rsync 필수** |
+
+### 5. 캐시 재사용 요령
+
+*   **평가 실행 재사용**: `evaluate_bbox-crop_efficient.py --cache_file <bbox_detections_cache.json> --skip_if_done` — detection 캐시는 `get_cache_key(이미지 경로, rubric title 목록)` 키의 JSON
+*   **reference detection 사전 계산(M3)**: M2 실행의 `--emit_reference_cache` 산출물을 `_load_reference_cache`가 동일 키로 그대로 재사용
+*   **stress 캐시**: `outputs/bbox_crop_eval/stress-test{,-fullpool}/flux-klein/cache_<cond>.json` — `build_*_caches.py`로 언제든 재생성 가능
+*   **OCR 캐시**: `rating/ocr_cache/`
+*   **경로 오버라이드 환경변수**: stress 계열 스크립트는 `STRESS_DATA_ROOT`(기본 `/dataset/woosung/Dreambench-Meticulous`), `preview_crop_perturbations.py`는 `DATA_ROOT`
+
+### 6. 다른 서버에서 이어서 작업할 때 (체크리스트)
+
+1.  **코드**: 이 git 저장소를 clone/pull (origin: `github.com/mung3477/Dreambench-Meticulous`)
+2.  **데이터**: `/dataset/woosung/Dreambench-Meticulous/{assets,samples,outputs}`, `/dataset/woosung/models`, `/dataset/woosung/Dreambench-plus`를 rsync. 대안: `assets/`는 HF dataset 다운로드, `rubrics/`·`samples/`·`outputs/`는 각 생성 스크립트로 GPU 재실행(rubric 생성은 VLM, detection은 Qwen3-VL-32B-Instruct 필요)
+3.  **git에 없는 로컬 작업**: SubjectDPO 클론의 dirty 상태(§4), 저장소 루트의 `rating/`·`outputs/`·`logs/`(md 외)는 rsync 대상
+4.  **절대경로 기본값**: 다수 스크립트의 기본값이 `/dataset/woosung/...` 인수를 향함(`eval_ocr.py`, `evaluate_bbox-crop_efficient.py`, stress 계열 등). 이식 시 `--data_dir`, `--output_dir`, `--samples_dir`, `STRESS_DATA_ROOT` 등으로 조정
