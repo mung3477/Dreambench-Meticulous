@@ -381,6 +381,25 @@ establish that every phase is measured, that model load is excluded from
   diversity shrinks. A non-monotonic row means the composition is not holding
   the rubric-item count fixed — check `rubric_items` first.
 
+### Methodology note — batched detection (2026-11-10)
+
+Detection was restructured from per-rubric-group sequential `generate()` calls
+to **one production-shaped batched sweep per phase**, matching
+`run_bbox_crop_evaluation`: `MetMagRunner.run()` now builds one flat
+`{image_path, rubrics}` task list per phase and calls
+`detector.batch_detect_bboxes(..., batch_size=<det_batch_size>,
+vllm_chunk_size=<det_vllm_chunk_size>)` once, which chunks the list and sends
+each chunk as a single vLLM `generate()` with per-task rubrics and the
+detector's own cache keys.
+
+Artifacts stamped **before 2026-11-10** measured **per-group sequential
+detection** — ref ~51 s/image on A100, ~26 s/image on H100 — because the old
+loop grouped tasks by rubric-set identity (`id(rubrics)`); a rubric set belongs
+to one ASIN, so each group held ~1 reference / ~1-2 generated images and every
+`generate()` carried 1-2 prompts (~1,079 sequential calls across the two
+phases). `M0` keeps its per-group batch-1 path unchanged, so its baseline is
+unaffected.
+
 ## Environment notes
 
 - MetMag needs vLLM + `Qwen/Qwen3-VL-32B-Instruct` and

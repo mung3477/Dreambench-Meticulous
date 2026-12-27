@@ -456,7 +456,7 @@ def main():
     parser.add_argument("-c", "--category", type=str, default=None, help="Optional category filter.")
     parser.add_argument("-a", "--asin", type=str, default=None, help="Optional specific ASIN to evaluate.")
     parser.add_argument("--mode", type=str, default="each_item", choices=["aggregation", "each_item"], help="Evaluation mode.")
-    parser.add_argument("-m", "--model_name", type=str, default="Qwen/Qwen3-VL-32B-Instruct", help="Name of local VLM model.")
+    parser.add_argument("-m", "--model_name", type=str, default="Qwen/Qwen3-VL-8B-Instruct", help="Name of local VLM model.")
     parser.add_argument("-d", "--device", type=str, default="cuda:0", help="Device map specification.")
     parser.add_argument("--batch_size", type=int, default=8, help="Batch size for parallel prompt generation.")
     parser.add_argument("--use_vllm", action="store_true", help="Force use of vLLM backend engine for inference.")

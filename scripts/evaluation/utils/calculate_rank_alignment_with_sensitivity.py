@@ -154,6 +154,8 @@ metric_files = {
     # "VSM@0.5": {"file": "vsm_results.json", "value_key": "vsm_0.5", "ignore_keys": VSM_AGGREGATE_KEYS},
     # "VSM@0.6": {"file": "vsm_results.json", "value_key": "vsm_0.6", "ignore_keys": VSM_AGGREGATE_KEYS},
     # "VSM@0.7": {"file": "vsm_results.json", "value_key": "vsm_0.7", "ignore_keys": VSM_AGGREGATE_KEYS},
+    # "OCR (MARIO-Eval)": "ocr_results.json",
+    # "NED (AnyText)": "ned_results.json",
 }
 
 
@@ -173,7 +175,7 @@ def parse_args():
     parser.add_argument(
         "--rating_dir",
         type=str,
-        default="/root/Desktop/workspace/woosung/commercial-dreambench/rating/amzn_distorted/flux-klein",
+        default="/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn_distorted/flux-klein",
         help="Path to rating directory containing model subfolders with JSON evaluation results."
     )
     parser.add_argument(
@@ -191,7 +193,7 @@ def parse_args():
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="/root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/log",
+        default="/home/gpuuser/woosung/Dreambench-Meticulous/scripts/evaluation/log",
         help="Directory to save output CSV summary and plots."
     )
     parser.add_argument(
@@ -831,6 +833,8 @@ def generate_publication_plots(curve_records_z, output_dir, dimension_name):
         "VSM@0.5": "#08519c",
         "VSM@0.6": "#3182bd",
         "VSM@0.7": "#9ecae1",
+        "OCR (MARIO-Eval)": "#17becf",
+        "NED (AnyText)": "#7f7f7f",
     }
 
     plt.rcParams.update({

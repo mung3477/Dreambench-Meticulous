@@ -67,6 +67,7 @@ import argparse
 import statistics
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -632,7 +633,9 @@ class MetMagRunner:
         det_extra = {}
         if prefix_caching is not None:
             det_extra["enable_prefix_caching"] = prefix_caching
-        for gmu, mml in self._engine_configs(detector=True):
+        det_candidates = [(gmu, mml, "fp8") for gmu, mml in self._engine_configs(detector=True)]
+        det_candidates += [(gmu, mml, None) for gmu, mml in self._engine_configs(detector=True)]
+        for gmu, mml, kv_dtype in det_candidates:
             try:
                 engine = LLM(
                     model=self.args.detector_model,
@@ -640,19 +643,27 @@ class MetMagRunner:
                     tensor_parallel_size=tp,
                     gpu_memory_utilization=gmu,
                     max_model_len=mml,
-                    limit_mm_per_prompt={"image": 2},
+                    limit_mm_per_prompt={"image": 1},
+                    **({"kv_cache_dtype": kv_dtype} if kv_dtype else {}),
                     **det_extra,
                 )
                 det_cfg = {"gpu_memory_utilization": gmu, "max_model_len": mml,
-                           "enable_prefix_caching": prefix_caching}
+                           "enable_prefix_caching": prefix_caching,
+                           "kv_cache_dtype": kv_dtype or "auto",
+                           "limit_mm_per_prompt": {"image": 1}}
                 break
             except Exception as e:
                 msg = str(e)
-                if "larger than the available KV cache memory" in msg or \
-                        "No available memory for the cache blocks" in msg or \
-                        "Engine core initialization failed" in msg:
+                kv_fit = ("larger than the available KV cache memory" in msg or
+                          "No available memory for the cache blocks" in msg or
+                          "Engine core initialization failed" in msg)
+                if kv_dtype == "fp8" and not kv_fit:
+                    log(f"    [engine] detector kv_cache_dtype=fp8 rejected "
+                        f"({e.__class__.__name__}); retrying with default KV dtype")
+                    continue
+                if kv_fit:
                     log(f"    [engine] detector gpu_mem_util={gmu} "
-                        f"max_model_len={mml}: KV cache does not fit; retrying")
+                        f"max_model_len={mml} kv={kv_dtype}: KV cache does not fit; retrying")
                     continue
                 raise
         if det_cfg is None:
@@ -660,6 +671,8 @@ class MetMagRunner:
                                "attempted configuration")
         log(f"    [engine] detector: gpu_mem_util={det_cfg['gpu_memory_utilization']} "
             f"max_model_len={det_cfg['max_model_len']} "
+            f"kv_cache_dtype={det_cfg['kv_cache_dtype']} "
+            f"limit_mm_per_prompt={det_cfg['limit_mm_per_prompt']} "
             f"enable_prefix_caching={det_cfg['enable_prefix_caching']}")
         self.detector.vllm_engine = engine
         self.detector.vllm_sampling = SamplingParams(
@@ -690,14 +703,17 @@ class MetMagRunner:
     @staticmethod
     def _engine_configs(detector=True):
         """(gpu_memory_utilization, max_model_len) candidates, most preferred
-        first: the production values, then the values that fit an 80 GiB card.
+        first: right-sized detector contexts (a detection request is one image
+        of at most ~2.9k vision tokens plus ~0.3k text and at most 2048 output
+        tokens), then the production values, then the values that fit an 80 GiB
+        card.
 
         The 32B detector needs the whole card (its checkpoint is ~63 GiB, so
         even 0.55 utilization starves its KV cache); the 8B judge is only
         reachable after the detector engine is torn down, which `run()` does
         between the detection phases and the judging phase."""
         if detector:
-            return [(0.85, 16384), (0.95, 16384), (0.95, 8192), (0.95, 4096)]
+            return [(0.95, 8192), (0.85, 8192), (0.85, 16384), (0.95, 16384), (0.95, 4096)]
         return [(0.75, 8192), (0.85, 8192), (0.85, 4096)]
 
 
@@ -806,22 +822,30 @@ class MetMagRunner:
 
     def _build_detection_inputs(self, image_paths, rubrics):
         gg = self.bb
+        prompt = gg.build_detection_prompt(rubrics)
+        prompt_text = (f"<|im_start|>user\n<|vision_start|><|image_pad|>"
+                       f"<|vision_end|>{prompt}"
+                       f"<|im_end|>\n<|im_start|>assistant\n")
+
+        def _load(path):
+            try:
+                return path, gg.Image.open(path).convert("RGB"), None
+            except Exception as e:
+                return path, None, e
+
         inputs = []
         meta = []
-        for path in image_paths:
-            try:
-                img = gg.Image.open(path).convert("RGB")
-            except Exception as e:
-                log(f"    [Error] Failed to load image {path}: {e}")
-                continue
-            prompt = gg.build_detection_prompt(rubrics)
-            inputs.append({
-                "prompt": (f"<|im_start|>user\n<|vision_start|><|image_pad|>"
-                           f"<|vision_end|>{prompt}"
-                           f"</think>\n<|im_start|>assistant\n"),
-                "multi_modal_data": {"image": img},
-            })
-            meta.append((path, img.width, img.height))
+        workers = min(16, max(4, os.cpu_count() or 8))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for path, img, err in ex.map(_load, image_paths):
+                if err is not None:
+                    log(f"    [Error] Failed to load image {path}: {err}")
+                    continue
+                inputs.append({
+                    "prompt": prompt_text,
+                    "multi_modal_data": {"image": img},
+                })
+                meta.append((path, img.width, img.height))
         return inputs, meta
 
     def _detect_batch(self, image_paths, rubrics, batch_size, counter=None):
@@ -1021,62 +1045,93 @@ class MetMagRunner:
                                     "samples": 0, "ok": True, "error": None,
                                     "torch_allocator_peak_mib": None}
         else:
-            # Reference tasks are grouped by rubric set, because the detector's
-            # cache key hashes the rubric *titles*: images must be detected with
-            # the same rubric list that `_ref_boxes_for` (and the M2 export)
-            # will later use, or the keys mismatch and entries get dropped.
-            ref_groups = {}      # rubric-set identity -> (rubrics, [paths])
+            # One flat detection task list per phase, exactly the production
+            # shape: `run_bbox_crop_evaluation` builds {image_path, rubrics}
+            # tasks and calls `batch_detect_bboxes` once, which chunks by
+            # vllm_chunk_size and issues one generate() per chunk. The
+            # per-rubric-group loop that used to live here produced one group
+            # per rubric set (≈ one per ASIN, hence ~1 reference image each), so
+            # every generate() call carried 1-2 prompts and the phase ran
+            # ~500 sequential calls. Each task keeps its own pair's rubrics,
+            # because `batch_detect_bboxes` derives the cache key from *that*
+            # task's rubric titles — identical keys, and so identical
+            # `_ref_boxes_for` / M2-export semantics, as the grouped version.
             seen_ref = set()
+            ref_tasks = []
             for p, rubrics in zip(pairs, pair_rubrics):
                 if reuse_ref and p["ref"] in seen_ref:
                     continue
                 seen_ref.add(p["ref"])
-                gid = id(rubrics)
-                ref_groups.setdefault(gid, (rubrics, []))[1].append(p["ref"])
-            n_ref = [0]
+                ref_tasks.append({"image_path": p["ref"], "rubrics": rubrics})
             self._ref_detection_results = {}
             self._ref_detection_keys = set()
             with MeasuredPhase("ref_detection", self.gpu_index) as ph:
-                for rubrics, paths in ref_groups.values():
-                    if not paths:
-                        continue
-                    self._ref_detection_results.update(
-                        self._detect_batch(paths, rubrics, det_batch, n_ref))
-                    for path in paths:
-                        self._ref_detection_keys.add(
-                            self.detector.get_cache_key(
-                                path, [r["title"] for r in rubrics]))
+                if det_batch is None:
+                    # M0's by-design baseline: batch-1 vLLM requests, issued
+                    # per rubric group as before (grouping changes nothing at
+                    # batch size 1 and keeps M0's cost intact).
+                    ref_groups = {}
+                    for task in ref_tasks:
+                        ref_groups.setdefault(id(task["rubrics"]),
+                                              (task["rubrics"], []))[1].append(
+                                                  task["image_path"])
+                    for rubrics, paths in ref_groups.values():
+                        self._ref_detection_results.update(
+                            self._detect_batch(paths, rubrics, det_batch))
+                        for path in paths:
+                            self._ref_detection_keys.add(
+                                self.detector.get_cache_key(
+                                    path, [r["title"] for r in rubrics]))
+                else:
+                    results_map = self.detector.batch_detect_bboxes(
+                        ref_tasks,
+                        batch_size=det_batch,
+                        vllm_chunk_size=getattr(args, "det_vllm_chunk_size", 1024))
+                    self._ref_detection_results.update(results_map)
+                    for task in ref_tasks:
+                        key = self.detector.get_cache_key(
+                            task["image_path"],
+                            [r["title"] for r in task["rubrics"]])
+                        self._ref_detection_keys.add(key)
+                        if key not in self._ref_detection_results:
+                            self._ref_detection_results[key] = self.detector.cache.get(key, [])
+                    self._vlm_calls += math.ceil(
+                        len(ref_tasks) / float(max(1, getattr(args, "det_vllm_chunk_size", 1024))))
             phases["ref_detection_s"] = ph.seconds
-            phases["n_ref_detections"] = n_ref[0]
+            phases["n_ref_detections"] = len(ref_tasks)
             gpu["ref_detection"] = ph.gpu
         self._reuse_ref = reuse_ref
 
         # --- generated detections: one task per (pair, gen) in every variant
-        #     (each generated image belongs to exactly one pair) ---
-        # Same grouping rule as the reference path above, and for the same
-        # reason: the detector's cache key hashes the rubric *titles*, and the
-        # registry below looks each gen image up with its own pair's titles.
-        # Prompting every generated image with one arbitrary pair's rubrics
-        # would write keys that the lookup can never hit (registry rows fall
-        # back to whole-image crops, recorded as missing=True) while the
-        # detection prompt asks for categories that are not in the image, so
-        # the extra tokens are spent returning nothing.
-        # No dedup here (unlike the ref path): a generated image belongs to
-        # exactly one pair, and no variant caches generated detections across
-        # pairs, so every pair is detected exactly once in every variant.
-        gen_groups = {}      # rubric-set identity -> (rubrics, [paths])
-        for p, rubrics in zip(pairs, pair_rubrics):
-            gen_groups.setdefault(id(rubrics), (rubrics, []))[1].append(p["gen"])
-        n_gen = [0]
+        # (each generated image belongs to exactly one pair) ---
+        # Same production shape as the reference phase above: one flat task
+        # list, one `batch_detect_bboxes` call, one generate() per
+        # vllm_chunk_size chunk. Each task carries its own pair's rubrics, which
+        # is what the registry lookup below needs (the detector's cache key
+        # hashes the rubric *titles*, and a generated image detected with
+        # another pair's rubrics would write a key the lookup can never hit).
+        gen_tasks = [{"image_path": p["gen"], "rubrics": rubrics}
+                     for p, rubrics in zip(pairs, pair_rubrics)]
         gen_results = {}
         with MeasuredPhase("gen_detection", self.gpu_index) as ph:
-            for rubrics, paths in gen_groups.values():
-                if not paths:
-                    continue
-                gen_results.update(
-                    self._detect_batch(paths, rubrics, det_batch, n_gen))
+            if det_batch is None:
+                # M0's batch-1 baseline, grouped by rubric set as before.
+                gen_groups = {}
+                for task in gen_tasks:
+                    gen_groups.setdefault(id(task["rubrics"]),
+                                          (task["rubrics"], []))[1].append(
+                                              task["image_path"])
+                for rubrics, paths in gen_groups.values():
+                    gen_results.update(self._detect_batch(paths, rubrics, det_batch))
+            else:
+                gen_results.update(self.detector.batch_detect_bboxes(
+                    gen_tasks,
+                    batch_size=det_batch,
+                    vllm_chunk_size=getattr(args, "det_vllm_chunk_size", 1024)))
+                self._vlm_calls += math.ceil(
+                    len(gen_tasks) / float(max(1, getattr(args, "det_vllm_chunk_size", 1024))))
         phases["gen_detection_s"] = ph.seconds
-        phases["n_gen_detections"] = n_gen[0]
+        phases["n_gen_detections"] = len(gen_tasks)
         gpu["gen_detection"] = ph.gpu
         phases["n_vlm_calls"] = self._vlm_calls
 

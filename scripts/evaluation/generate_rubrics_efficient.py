@@ -140,7 +140,9 @@ def main():
     parser.add_argument("--data_dir", type=str, default="/root/Desktop/workspace/woosung/commercial-dreambench/assets/data/amzn", help="Root wordy data directory containing category subdirectories.")
     parser.add_argument("-c", "--category", "--categories", nargs="+", default=None, help="Optional specific category/categories to filter.")
     parser.add_argument("-a", "--asin", "--asins", nargs="+", default=None, help="Optional specific ASIN(s) to filter (space-separated or comma-separated).")
-    parser.add_argument("-p", "--prompt_file", type=str, default="user_prompt_generate_rubric_comprehensive_bbox-titles-coarseNfine.txt", help="Name of prompt file in prompts/ folder.")
+    parser.add_argument("-g", "--granularity", type=str, default="both", choices=["both", "coarse", "fine"], help="Granularity mode: coarse, fine, or both (default: both).")
+    parser.add_argument("--rubrics_dir", "--output_dir", type=str, default=None, help="Custom directory to save rubrics.")
+    parser.add_argument("-p", "--prompt_file", type=str, default=None, help="Name of prompt file in prompts/ folder (defaults based on granularity).")
     parser.add_argument("-d", "--device", type=str, default="cuda:0", help="Device specification.")
     parser.add_argument("--root_dir", type=str, default="/root/Desktop/workspace/woosung/commercial-dreambench", help="Root workspace path.")
     parser.add_argument("--batch_size", type=int, default=8, help="Batch size for parallel rubric generation.")
@@ -150,8 +152,29 @@ def main():
 
     args = parser.parse_args()
 
-    rubrics_root = os.path.join(args.root_dir, "assets", "rubrics", "amzn")
+    # Determine prompt template based on granularity if not explicitly specified
+    prompt_file_map = {
+        "both": "user_prompt_generate_rubric_comprehensive_bbox-titles-coarseNfine.txt",
+        "coarse": "user_prompt_generate_rubric_comprehensive_bbox-titles-coarse.txt",
+        "fine": "user_prompt_generate_rubric_comprehensive_bbox-titles-fine.txt",
+    }
+    selected_prompt_file = args.prompt_file if args.prompt_file is not None else prompt_file_map.get(args.granularity, prompt_file_map["both"])
+
+    # Determine rubrics root directory based on granularity if not explicitly specified
+    if args.rubrics_dir is not None:
+        rubrics_root = args.rubrics_dir
+    else:
+        rubrics_dir_suffix = {
+            "coarse": "amzn-coarse",
+            "fine": "amzn-fine",
+            "both": "amzn",
+        }.get(args.granularity, "amzn")
+        rubrics_root = os.path.join(args.root_dir, "assets", "rubrics", rubrics_dir_suffix)
+
     os.makedirs(rubrics_root, exist_ok=True)
+    print(f"Granularity mode: {args.granularity}")
+    print(f"Target rubrics directory: {rubrics_root}")
+    print(f"Target prompt template: {selected_prompt_file}")
 
     # 1. Gather all categories
     if args.category is not None:
@@ -235,7 +258,7 @@ def main():
         return
 
     # 3. Load rubric prompt template
-    prompt_template_path = os.path.join(args.root_dir, "prompts", args.prompt_file)
+    prompt_template_path = os.path.join(args.root_dir, "prompts", selected_prompt_file)
     print(f"Loading rubric generation prompt from: {prompt_template_path}")
     with open(prompt_template_path, "r", encoding="utf-8") as f:
         user_prompt_rubric = f.read().strip()

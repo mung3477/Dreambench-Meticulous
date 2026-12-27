@@ -30,6 +30,10 @@ Features:
 - Rubric matching based on `rubric['title']` and `description.split(":")[0]`.
 - Spatial context margin expansion (`--bbox_margin`) with image boundary clamping.
 - High-quality Lanczos upscaling (`--min_crop_size` / `--crop_upscale_factor`) to prevent ViT patch collapse.
+- Optional flag-gated crop-content perturbations (`--crop_perturb` / `--crop_perturb_target`) for
+  stress-testing crop faithfulness: side-anchored occlusion (`occl-side-<pct>`, black strip over
+  pct% of the matched bbox area with a per-box md5-seeded side) and photometric degradation
+  (`contrast-<pct>` / `bright-<pct>`). Default OFF: absent flag = byte-identical behavior.
 - Vectorized batch metric evaluations for maximum GPU throughput.
 - Robust JSON parsing, inverted bbox recovery, and missing-detection penalty handling.
 - Uniform score aggregation: (Sum of matched crop scores / Total maximum possible score).
@@ -43,11 +47,13 @@ import math
 import gc
 import argparse
 import hashlib
+import random
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional, Union
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageEnhance
+from concurrent.futures import ThreadPoolExecutor
 import torch
 import torch.nn.functional as F
 from tqdm import tqdm
@@ -264,13 +270,19 @@ def draw_bboxes_on_image(image: Image.Image, bboxes: List[Dict[str, Any]]) -> Im
 # 3. Context Margin & High-Res Crop Extraction
 # ==============================================================================
 
-def extract_context_crop(
+def crop_expansion_geometry(
     image: Image.Image,
     bbox: List[float],
     margin_ratio: float = 0.15,
     min_size: int = 224,
     upscale_factor: float = 1.0
-) -> Image.Image:
+) -> Dict[str, Any]:
+    """Shared geometry of extract_context_crop: the expanded crop box (image coords, xyxy)
+    plus the Lanczos scale factor later applied on top of it.
+
+    Used by the crop-perturbation hook (below) to map a source bbox into crop coordinates
+    without re-deriving (and ever drifting from) the crop math.
+    """
     img_w, img_h = image.size
     y1, x1, y2, x2 = bbox
 
@@ -290,21 +302,168 @@ def extract_context_crop(
     if exp_y2 <= exp_y1:
         exp_y2 = min(img_h, exp_y1 + 10)
 
-    crop = image.crop((exp_x1, exp_y1, exp_x2, exp_y2))
-
-    crop_w, crop_h = crop.size
+    crop_w = exp_x2 - exp_x1
+    crop_h = exp_y2 - exp_y1
     target_scale = max(1.0, upscale_factor)
     if min_size > 0:
         min_dim = min(crop_w, crop_h)
         if min_dim < min_size:
             target_scale = max(target_scale, float(min_size) / float(max(1, min_dim)))
 
+    return {
+        "box": (exp_x1, exp_y1, exp_x2, exp_y2),
+        "scale": target_scale if target_scale > 1.01 else 1.0
+    }
+
+
+def extract_context_crop(
+    image: Image.Image,
+    bbox: List[float],
+    margin_ratio: float = 0.15,
+    min_size: int = 224,
+    upscale_factor: float = 1.0
+) -> Image.Image:
+    geometry = crop_expansion_geometry(
+        image, bbox, margin_ratio=margin_ratio, min_size=min_size, upscale_factor=upscale_factor
+    )
+    exp_x1, exp_y1, exp_x2, exp_y2 = geometry["box"]
+
+    crop = image.crop((exp_x1, exp_y1, exp_x2, exp_y2))
+
+    target_scale = geometry["scale"]
     if target_scale > 1.01:
+        crop_w, crop_h = crop.size
         new_w = int(round(crop_w * target_scale))
         new_h = int(round(crop_h * target_scale))
         crop = crop.resize((new_w, new_h), resample=getattr(Image, "Resampling", Image).LANCZOS)
 
     return crop
+
+
+# ==============================================================================
+# 3b. Crop-Content Perturbations (stress-test hook, flag-gated, default OFF)
+# ==============================================================================
+# Spec grammar (ONE spec per run): "occl-side-<pct>" | "contrast-<pct>" | "bright-<pct>",
+# pct a positive integer. Nothing below runs unless --crop_perturb is passed.
+
+CROP_PERTURB_SPEC_RE = re.compile(r"^(occl-side|contrast|bright)-(\d+)$")
+OCCL_SIDES = ["left", "right", "top", "bottom"]
+CROP_PERTURB_TARGETS = ("ref", "sdg", "both")
+
+
+def parse_crop_perturb_spec(spec: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Parses a --crop_perturb spec into {"kind", "pct"}; None means 'no perturbation'."""
+    if spec is None:
+        return None
+    raw = str(spec).strip()
+    if not raw:
+        return None
+
+    match = CROP_PERTURB_SPEC_RE.match(raw)
+    if not match:
+        raise ValueError(
+            f"Invalid --crop_perturb spec {spec!r}; expected one spec of the form "
+            f"'occl-side-<pct>', 'contrast-<pct>' or 'bright-<pct>' with pct a positive integer."
+        )
+
+    pct = int(match.group(2))
+    if pct <= 0:
+        raise ValueError(
+            f"Invalid --crop_perturb spec {spec!r}; <pct> must be a positive integer (got {pct})."
+        )
+
+    return {"kind": match.group(1), "pct": pct, "spec": raw}
+
+
+def crop_perturb_seed(image_path: Any, rubric_title: Any, bbox: Any) -> int:
+    """Deterministic per (image, rubric title, bbox) seed; never touches global RNG state."""
+    payload = f"{image_path}|{rubric_title}|{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
+    return int(hashlib.md5(payload.encode("utf-8")).hexdigest()[:16], 16)
+
+
+def bbox_in_crop_coords(bbox: List[float], geometry: Dict[str, Any]) -> Tuple[int, int, int, int]:
+    """Maps a source-space bbox ([y0, x0, y1, x1]) into crop pixel coords as (x0, y0, x1, y1).
+
+    Accounts for both the expanded crop origin and the Lanczos upscale factor.
+    """
+    exp_x1, exp_y1, _, _ = geometry["box"]
+    scale = geometry["scale"]
+
+    y0, x0, y1, x1 = bbox
+    return (
+        int(round((x0 - exp_x1) * scale)),
+        int(round((y0 - exp_y1) * scale)),
+        int(round((x1 - exp_x1) * scale)),
+        int(round((y1 - exp_y1) * scale)),
+    )
+
+
+def _occl_side_rect(
+    bx0: int, by0: int, bx1: int, by1: int, pct: int, side: str
+) -> Optional[Tuple[int, int, int, int]]:
+    """Rectangle (xyxy) covering pct% of the bbox area, anchored flush to one side and
+    extending inward, inside the bbox. None when the strip is degenerate (zero extent)."""
+    box_w = bx1 - bx0
+    box_h = by1 - by0
+
+    if side in ("left", "right"):
+        strip_w = max(0, min(box_w, int(round(box_w * pct / 100.0))))
+        if strip_w <= 0:
+            return None
+        x_start = bx0 if side == "left" else bx1 - strip_w
+        return (x_start, by0, x_start + strip_w - 1, by1 - 1)
+
+    strip_h = max(0, min(box_h, int(round(box_h * pct / 100.0))))
+    if strip_h <= 0:
+        return None
+    y_start = by0 if side == "top" else by1 - strip_h
+    return (bx0, y_start, bx1 - 1, y_start + strip_h - 1)
+
+
+def apply_crop_perturbation(
+    crop: Image.Image,
+    perturb: Optional[Dict[str, Any]],
+    bbox: List[float],
+    geometry: Dict[str, Any],
+    image_path: Any = "",
+    rubric_title: Any = ""
+) -> Image.Image:
+    """Applies one crop perturbation to an already-extracted crop.
+
+    'contrast-<pct>' / 'bright-<pct>': PIL ImageEnhance on the WHOLE crop, factor = pct/100.
+    'occl-side-<pct>': solid black rectangle over the matched bbox region, flush to one
+    deterministically-seeded side, covering pct% of the bbox area. Degenerate bboxes
+    (zero width/height in crop space) skip the occlusion but still get the photometric changes.
+    """
+    if not perturb:
+        return crop
+
+    kind = perturb["kind"]
+    pct = perturb["pct"]
+
+    if kind in ("contrast", "bright"):
+        factor = pct / 100.0
+        enhancer = ImageEnhance.Contrast if kind == "contrast" else ImageEnhance.Brightness
+        return enhancer(crop).enhance(factor)
+
+    bx0, by0, bx1, by1 = bbox_in_crop_coords(bbox, geometry)
+    crop_w, crop_h = crop.size
+    bx0 = max(0, min(crop_w, bx0))
+    by0 = max(0, min(crop_h, by0))
+    bx1 = max(0, min(crop_w, bx1))
+    by1 = max(0, min(crop_h, by1))
+
+    if bx1 <= bx0 or by1 <= by0:
+        return crop
+
+    side = random.Random(crop_perturb_seed(image_path, rubric_title, bbox)).choice(OCCL_SIDES)
+    rect = _occl_side_rect(bx0, by0, bx1, by1, pct, side)
+    if rect is None:
+        return crop
+
+    perturbed = crop.copy()
+    ImageDraw.Draw(perturbed).rectangle([rect[0], rect[1], rect[2], rect[3]], fill=(0, 0, 0))
+    return perturbed
 
 
 # ==============================================================================
@@ -669,6 +828,22 @@ def format_vllm_judge_prompt(model_family: str, prompt_text: str, reverse_order:
         )
 
 
+# Judge-prompt addendum for the informed-occlusion experiment: appended to the
+# 'ours' prompt only when --judge_occlusion_note is set (and only valid with an
+# occl-side-* --crop_perturb spec). It tells the judge the black strip is an
+# intended, external occlusion — NOT a generation defect — so the metric can be
+# tested for its ability to distinguish generation-induced component omissions
+# from invisibility caused by viewpoint/occlusion.
+OCCLUSION_NOTE_LINES = (
+    "Occlusion exception: a black rectangular strip may be intentionally superimposed on part of the "
+    "generated image (Image 2) to simulate real-world viewpoint or self-occlusion; this blackened region "
+    "is not a generation defect.\n"
+    "Treat occluded (black) areas as unobservable rather than missing: do not set an attribute to Missing "
+    "solely because it is hidden by the strip — judge it on its visible portion; the cannot-be-observed "
+    "rule applies only to attributes absent from the visible (unoccluded) area."
+)
+
+
 class OursVLMEvaluator:
     """
     Evaluates crop pairs using 5-level VLM judging (Ours) based on user_prompt_evaluate_with_crops.txt.
@@ -682,12 +857,14 @@ class OursVLMEvaluator:
         backend: str = "auto",
         gpu_memory_utilization: float = 0.88,
         detector_engine: Optional[Any] = None,
-        reverse_image_order: bool = False
+        reverse_image_order: bool = False,
+        occlusion_note: bool = False
     ):
         self.model_name = model_name
         self.backend = backend
         self.gpu_memory_utilization = gpu_memory_utilization
         self.reverse_image_order = reverse_image_order
+        self.occlusion_note = occlusion_note
         self.prompt_text = ""
 
         if prompt_path and Path(prompt_path).exists():
@@ -700,6 +877,16 @@ class OursVLMEvaluator:
                 "Assign a status: 'Very Poor' | 'Poor' | 'Fair' | 'Good' | 'Excellent' and return JSON:\n"
                 '[{"title": "...", "status": "...", "visual_evidence": "..."}]'
             )
+
+        if self.occlusion_note:
+            # Insert before the trailing "images follow" marker when present, so the
+            # note reads as part of the instructions rather than after them.
+            marker = "Now, here are the images:"
+            if marker in self.prompt_text:
+                head, _, tail = self.prompt_text.partition(marker)
+                self.prompt_text = head.rstrip() + "\n\n" + OCCLUSION_NOTE_LINES + "\n\n" + marker + tail
+            else:
+                self.prompt_text = self.prompt_text.rstrip() + "\n\n" + OCCLUSION_NOTE_LINES
 
         self.engine_type = None
         self.vllm_engine = None
@@ -745,6 +932,10 @@ class OursVLMEvaluator:
                 self.engine_type = "vllm"
                 return
             except Exception as e:
+                if self.backend == "vllm":
+                    raise RuntimeError(
+                        f"vLLM judge initialization failed for {self.model_name}; refusing Transformers fallback."
+                    ) from e
                 print(f"[Engine Note] vLLM unavailable ({e}). Falling back to Transformers.")
 
         print(f"[Init Ours VLM] Initializing Hugging Face Transformers backend for {self.model_name} (family: {model_fam})...")
@@ -1006,6 +1197,304 @@ class OursVLMEvaluator:
         return scores, details
 
 
+class VIEScoreEvaluator:
+    """
+    Evaluates crop pairs with VIEScore: a VLM judge rates 0-10 how well the subject
+    of the generated image resembles the token subject, given prompts/VIEScore_resemblance.txt.
+    Two images per request, in this order: ref crop = token subject (Image 1),
+    sdg crop = generated image (Image 2). Scores are raw integers in [0, 10]
+    (NOT normalized), matching the VIEScore reference implementation.
+    """
+    def __init__(
+        self,
+        model_name: str = "/dataset/kwon/model/Qwen3-VL-32B-Instruct",
+        prompt_path: Optional[Union[str, Path]] = "prompts/VIEScore_resemblance.txt",
+        backend: str = "auto",
+        gpu_memory_utilization: float = 0.88,
+        detector_engine: Optional[Any] = None,
+        max_retries: int = 3
+    ):
+        self.model_name = model_name
+        self.backend = backend
+        self.gpu_memory_utilization = gpu_memory_utilization
+        self.max_retries = max_retries
+        self.prompt_text = ""
+
+        if prompt_path and Path(prompt_path).exists():
+            with open(prompt_path, "r", encoding="utf-8") as f:
+                self.prompt_text = f.read().strip()
+        else:
+            self.prompt_text = (
+                "Two images will be provided: The first being a token subject image and the second being an "
+                "AI-generated image using the first image as guidance. Rate from 0 to 10 how well the subject "
+                "in the generated image resembles the token subject in the first image.\n"
+                'Output your answer as JSON: {"score": [score], "reasoning": "..."}'
+            )
+
+        self.engine_type = None
+        self.vllm_engine = None
+        self.vllm_sampling = None
+        self.hf_model = None
+        self.hf_processor = None
+
+        # Only reuse detector engine if the model name matches exactly
+        if (
+            detector_engine
+            and getattr(detector_engine, "engine_type", None) is not None
+            and getattr(detector_engine, "model_name", None) == self.model_name
+        ):
+            self.engine_type = detector_engine.engine_type
+            self.vllm_engine = detector_engine.vllm_engine
+            self.vllm_sampling = detector_engine.vllm_sampling
+            self.hf_model = detector_engine.hf_model
+            self.hf_processor = detector_engine.hf_processor
+        else:
+            self._init_engine()
+
+    def _init_engine(self):
+        if self.engine_type is not None:
+            return
+
+        if self.backend in ["auto", "vllm"]:
+            try:
+                from vllm import LLM, SamplingParams
+                print(f"[Init VIEScore] Initializing vLLM backend for {self.model_name}...")
+                self.vllm_engine = LLM(
+                    model=self.model_name,
+                    trust_remote_code=True,
+                    gpu_memory_utilization=self.gpu_memory_utilization,
+                    max_model_len=8192,
+                    limit_mm_per_prompt={"image": 2}
+                )
+                self.vllm_sampling = SamplingParams(
+                    temperature=0.0,
+                    max_tokens=512
+                )
+                self.engine_type = "vllm"
+                return
+            except Exception as e:
+                if self.backend == "vllm":
+                    raise RuntimeError(
+                        f"vLLM VIEScore initialization failed for {self.model_name}; refusing Transformers fallback."
+                    ) from e
+                print(f"[Engine Note] vLLM unavailable ({e}). Falling back to Transformers.")
+
+        print(f"[Init VIEScore] Initializing Hugging Face Transformers backend for {self.model_name}...")
+        from transformers import AutoProcessor
+        try:
+            self.hf_processor = AutoProcessor.from_pretrained(self.model_name, trust_remote_code=True)
+        except Exception as e:
+            print(f"[Warning] Failed to load AutoProcessor for {self.model_name}: {e}")
+            self.hf_processor = None
+
+        if get_vlm_family(self.model_name) == "qwen":
+            try:
+                from transformers import Qwen3VLForConditionalGeneration
+                self.hf_model = Qwen3VLForConditionalGeneration.from_pretrained(
+                    self.model_name,
+                    torch_dtype=torch.bfloat16,
+                    device_map="auto"
+                ).eval()
+            except Exception:
+                from transformers import AutoModelForVision2Seq
+                self.hf_model = AutoModelForVision2Seq.from_pretrained(
+                    self.model_name,
+                    torch_dtype=torch.bfloat16,
+                    device_map="auto"
+                ).eval()
+        else:
+            from transformers import AutoModelForVision2Seq
+            self.hf_model = AutoModelForVision2Seq.from_pretrained(
+                self.model_name,
+                torch_dtype=torch.bfloat16,
+                device_map="auto"
+            ).eval()
+
+        self.engine_type = "transformers"
+
+    def parse_judge_output(self, raw_text: str) -> Optional[Tuple[float, str]]:
+        """Parses the VIEScore answer into (score in [0, 10], reasoning).
+
+        Mirrors parse_viescore in scripts/evaluation/eval_viescore_efficient.py:
+        extract the outermost JSON object, take `score` (list head or scalar), then
+        fall back to a regex over `"score": [n]`. Returns (None, reasoning) when no
+        score can be recovered; the caller turns that into a retry.
+        """
+        if not raw_text:
+            return None, ""
+
+        text = raw_text.strip()
+        json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
+        if json_match:
+            text = json_match.group(1).strip()
+
+        score = None
+        reasoning = ""
+        # 1. JSON extraction
+        try:
+            start = text.find("{")
+            end = text.rfind("}")
+            if start != -1 and end != -1:
+                data = json.loads(text[start:end + 1])
+                if isinstance(data, dict) and "score" in data:
+                    val = data["score"]
+                    if isinstance(val, list) and len(val) > 0:
+                        score = int(val[0])
+                    elif isinstance(val, (int, float)):
+                        score = int(val)
+                if isinstance(data, dict):
+                    reasoning = str(data.get("reasoning", "")).strip()
+        except Exception:
+            pass
+
+        # 2. Regex fallback
+        if score is None:
+            match = re.search(r'"score"\s*:\s*\[?\s*(\d+)\s*\]?', text)
+            if match:
+                score = int(match.group(1))
+
+        if score is not None:
+            score = int(max(0, min(10, score)))
+        return score, reasoning
+
+    def _strict_prompt(self) -> str:
+        """Stricter re-ask used on parse failure: score-only, no prose."""
+        return (
+            f"{self.prompt_text}\n\n"
+            "Your previous answer could not be parsed. Reply with ONLY the JSON object below "
+            "and nothing else (no explanation, no markdown fence):\n"
+            '{"score": [0], "reasoning": "short"}'
+        )
+
+    def _vllm_prompt(self) -> str:
+        # vLLM needs one multimodal placeholder token per image in `multi_modal_data`;
+        # format_vllm_judge_prompt emits the two Qwen-VL markers (token subject first,
+        # generated second) so mm_items['image'][0]/[1] bind to the ref/sdg crops.
+        return format_vllm_judge_prompt(
+            get_vlm_family(self.model_name),
+            self.prompt_text,
+            reverse_order=False
+        )
+
+    def _vllm_retry_prompt(self, base_prompt: str) -> str:
+        """Strict re-ask for vLLM: same multimodal placeholder markers as the first attempt,
+        only the template text is replaced by the stricter re-ask (prompt file stays verbatim
+        on the first attempt)."""
+        return format_vllm_judge_prompt(
+            get_vlm_family(self.model_name),
+            base_prompt,
+            reverse_order=False
+        )
+
+    def _infer_vllm(self, ref_crops: List[Image.Image], sdg_crops: List[Image.Image], prompt: str) -> List[str]:
+        vllm_inputs = []
+        for ref_c, sdg_c in zip(ref_crops, sdg_crops):
+            vllm_inputs.append({
+                "prompt": prompt,
+                "multi_modal_data": {"image": [ref_c, sdg_c]}
+            })
+        outputs = self.vllm_engine.generate(vllm_inputs, sampling_params=self.vllm_sampling)
+        return [out.outputs[0].text for out in outputs]
+
+    def _infer_transformers(self, ref_crops: List[Image.Image], sdg_crops: List[Image.Image], prompt: str) -> List[str]:
+        raw_responses = []
+        for ref_c, sdg_c in zip(ref_crops, sdg_crops):
+            try:
+                if hasattr(self.hf_processor, "apply_chat_template"):
+                    messages = [
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {"type": "text", "text": "Token Subject Image (Image 1):"},
+                                {"type": "image", "image": ref_c},
+                                {"type": "text", "text": "Generated Image (Image 2):"},
+                                {"type": "image", "image": sdg_c},
+                            ]
+                        }
+                    ]
+                    text = self.hf_processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+                    inputs = self.hf_processor(text=[text], images=[[ref_c, sdg_c]], return_tensors="pt", padding=True).to(self.hf_model.device)
+                    with torch.inference_mode():
+                        generated_ids = self.hf_model.generate(**inputs, max_new_tokens=512, do_sample=False, temperature=0.0)
+                    gen_trimmed = generated_ids[0][len(inputs.input_ids[0]):]
+                    raw_responses.append(self.hf_processor.decode(gen_trimmed, skip_special_tokens=True))
+                else:
+                    raw_responses.append("")
+            except Exception as e:
+                print(f"[Warning] Inference error on crop pair with {self.model_name}: {e}")
+                raw_responses.append("")
+        return raw_responses
+
+    def compute_similarity_batch(
+        self,
+        ref_crops: List[Image.Image],
+        sdg_crops: List[Image.Image],
+        labels: Optional[List[str]] = None
+    ) -> Tuple[List[float], List[Dict[str, str]]]:
+        if not ref_crops or not sdg_crops:
+            return [], []
+
+        # Slot-indexed outputs: result[i] must describe input pair i, independent of the
+        # order in which the attempts complete (retries requeue slots, so a pair that
+        # recovers on a later attempt lands here at its own index, not at the tail).
+        # Matches the reference eval_viescore_efficient.py, which keys results by item.
+        n = len(ref_crops)
+        scores: List[Optional[float]] = [None] * n
+        details: List[Optional[Dict[str, str]]] = [None] * n
+
+        # Every prompt (attempt 1 = verbatim VIEScore template, retries = stricter re-ask)
+        # is wrapped by format_vllm_judge_prompt so it carries the two image placeholder
+        # markers matching the two entries in multi_modal_data["image"].
+        prompt_by_attempt = [self.prompt_text] + [self._strict_prompt()] * self.max_retries
+        if self.engine_type == "vllm":
+            prompt_by_attempt = [self._vllm_prompt()] + [
+                self._vllm_retry_prompt(p) for p in prompt_by_attempt[1:]
+            ]
+        pending = list(range(n))
+
+        for attempt, prompt in enumerate(prompt_by_attempt, start=1):
+            if not pending:
+                break
+            try:
+                if self.engine_type == "vllm":
+                    raw_responses = self._infer_vllm(
+                        [ref_crops[i] for i in pending], [sdg_crops[i] for i in pending], prompt
+                    )
+                else:
+                    raw_responses = self._infer_transformers(
+                        [ref_crops[i] for i in pending], [sdg_crops[i] for i in pending], prompt
+                    )
+            except Exception as e:
+                print(f"[Warning] VIEScore inference failed on attempt {attempt}: {e}")
+                raw_responses = ["" for _ in pending]
+
+            still_pending = []
+            for slot, raw_resp in zip(pending, raw_responses):
+                lbl = labels[slot] if labels and slot < len(labels) else ""
+                score, reasoning = self.parse_judge_output(raw_resp)
+                if score is not None:
+                    scores[slot] = float(score)
+                    details[slot] = {"status": f"VIEScore {score}/10", "visual_evidence": reasoning}
+                elif attempt <= self.max_retries:
+                    still_pending.append(slot)
+                else:
+                    print(f"[VIEScore] {lbl or f'pair {slot}'}: parse failure after "
+                          f"{self.max_retries} retries; score set to 0.0")
+                    scores[slot] = 0.0
+                    details[slot] = {
+                        "status": "Parse Failure (VIEScore)",
+                        "visual_evidence": f"Failed to parse a 0-10 score after {self.max_retries} retries."
+                    }
+            pending = still_pending
+
+        # Every slot is written exactly once (success branch or final-attempt
+        # parse-failure branch), so no input pair can be left unanswered.
+        unfilled = [i for i, (s, d) in enumerate(zip(scores, details)) if s is None or d is None]
+        assert not unfilled, f"VIEScore left slots {unfilled} unscored"
+        return [float(s) for s in scores], [d for d in details]
+
+
 # ==============================================================================
 # 6. VLM BBox Detection Engine (vLLM & Transformers Support)
 # ==============================================================================
@@ -1044,33 +1533,43 @@ class VLMDetector:
     def save_cache(self):
         if self.cache_file:
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.cache_file, "w", encoding="utf-8") as f:
-                json.dump(self.cache, f, indent=2)
+            tmp_file = self.cache_file.with_suffix(self.cache_file.suffix + ".tmp")
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(self.cache, f)
+            tmp_file.replace(self.cache_file)
 
     def _init_engine(self):
         if self.engine_type is not None:
             return
 
         if self.backend in ["auto", "vllm"]:
-            try:
-                from vllm import LLM, SamplingParams
-                print(f"[Engine] Initializing high-throughput vLLM backend for {self.model_name}...")
-                self.vllm_engine = LLM(
-                    model=self.model_name,
-                    trust_remote_code=True,
-                    gpu_memory_utilization=self.gpu_memory_utilization,
-                    max_model_len=16384,
-                    limit_mm_per_prompt={"image": 2}
-                )
-                self.vllm_sampling = SamplingParams(
-                    temperature=0.0,
-                    max_tokens=2048
-                )
-                self.engine_type = "vllm"
-                print("[Engine] vLLM backend successfully initialized.")
-                return
-            except Exception as e:
-                print(f"[Engine Note] vLLM unavailable or failed to initialize ({e}). Falling back to Transformers.")
+            from vllm import LLM, SamplingParams
+            last_vllm_error = None
+            for kv_extra in ({"kv_cache_dtype": "fp8"}, {}):
+                try:
+                    print(f"[Engine] Initializing high-throughput vLLM backend for {self.model_name}...")
+                    self.vllm_engine = LLM(
+                        model=self.model_name,
+                        trust_remote_code=True,
+                        gpu_memory_utilization=self.gpu_memory_utilization,
+                        max_model_len=8192,
+                        limit_mm_per_prompt={"image": 1},
+                        **kv_extra
+                    )
+                    self.vllm_sampling = SamplingParams(
+                        temperature=0.0,
+                        max_tokens=2048
+                    )
+                    self.engine_type = "vllm"
+                    return
+                except Exception as e:
+                    last_vllm_error = e
+                    print(f"[Engine Note] vLLM init failed (kv_cache_dtype={kv_extra.get('kv_cache_dtype', 'auto')}: {e}).")
+            if self.backend == "vllm":
+                raise RuntimeError(
+                    f"vLLM detector initialization failed for {self.model_name}; refusing Transformers fallback."
+                ) from last_vllm_error
+            print("[Engine Note] vLLM unavailable. Falling back to Transformers.")
 
         print(f"[Engine] Initializing Hugging Face Transformers backend for {self.model_name}...")
         try:
@@ -1199,17 +1698,24 @@ class VLMDetector:
                 vllm_inputs = []
                 valid_pending = []
 
-                for t in chunk:
+                def _load(t):
                     try:
-                        img = Image.open(t["image_path"]).convert("RGB")
-                        prompt = build_detection_prompt(t["rubrics"])
-                        vllm_inputs.append({
-                            "prompt": f"<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>{prompt}<|im_end|>\n<|im_start|>assistant\n",
-                            "multi_modal_data": {"image": img}
-                        })
-                        valid_pending.append((t, img.width, img.height))
+                        return t, Image.open(t["image_path"]).convert("RGB"), None
                     except Exception as e:
-                        print(f"[Error] Failed to load image {t['image_path']}: {e}")
+                        return t, None, e
+
+                with ThreadPoolExecutor(max_workers=min(16, os.cpu_count() or 8)) as ex:
+                    loaded = list(ex.map(_load, chunk))
+                for t, img, err in loaded:
+                    if err is not None:
+                        print(f"[Error] Failed to load image {t['image_path']}: {err}")
+                        continue
+                    prompt = build_detection_prompt(t["rubrics"])
+                    vllm_inputs.append({
+                        "prompt": f"<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>{prompt}<|im_end|>\n<|im_start|>assistant\n",
+                        "multi_modal_data": {"image": img}
+                    })
+                    valid_pending.append((t, img.width, img.height))
 
                 if vllm_inputs:
                     outputs = self.vllm_engine.generate(vllm_inputs, sampling_params=self.vllm_sampling)
@@ -1318,10 +1824,15 @@ def run_bbox_crop_evaluation(
     judge_model: Optional[str] = None,
     reranker_model: str = "Qwen/Qwen3-VL-Reranker-2B",
     judge_prompt: str = "prompts/user_prompt_evaluate_with_crops.txt",
+    viescore_model: Optional[str] = None,
+    viescore_prompt: str = "prompts/VIEScore_resemblance.txt",
     anchor_cache_dir: str = "outputs/visual_likert_anchors",
     bbox_margin: float = 0.15,
     min_crop_size: int = 224,
     crop_upscale_factor: float = 1.0,
+    crop_perturb: Optional[Dict[str, Any]] = None,
+    crop_perturb_target: str = "ref",
+    judge_occlusion_note: bool = False,
     visualize_dir: Optional[Path] = None,
     batch_size: int = 128,
     vllm_chunk_size: int = 1024,
@@ -1372,6 +1883,9 @@ def run_bbox_crop_evaluation(
             "detection_only": True
         }
 
+    if crop_perturb is not None:
+        print(f"[CropPerturb] Active spec: {crop_perturb['spec']} | target: {crop_perturb_target}")
+
     evaluators = {}
     if "clip" in clean_metrics:
         evaluators["clip"] = CLIPEvaluator()
@@ -1387,8 +1901,19 @@ def run_bbox_crop_evaluation(
         evaluators["ours"] = OursVLMEvaluator(
             model_name=chosen_judge_model,
             prompt_path=judge_prompt,
+            backend=detector.backend,
+            gpu_memory_utilization=detector.gpu_memory_utilization,
             detector_engine=detector if chosen_judge_model == detector.model_name else None,
-            reverse_image_order=reverse_image_order
+            reverse_image_order=reverse_image_order,
+            occlusion_note=judge_occlusion_note
+        )
+    if "viescore" in clean_metrics:
+        evaluators["viescore"] = VIEScoreEvaluator(
+            model_name=viescore_model or detector.model_name,
+            prompt_path=viescore_prompt,
+            backend=detector.backend,
+            gpu_memory_utilization=detector.gpu_memory_utilization,
+            detector_engine=detector if (viescore_model or detector.model_name) == detector.model_name else None,
         )
     for m_likert in ["visual-likert-scale_qwen_reranker", "visual-likert-scale_ref-distorted_qwen_reranker", "visual-likert-scale_crop-distorted_qwen_reranker"]:
         if m_likert in clean_metrics:
@@ -1488,6 +2013,18 @@ def run_bbox_crop_evaluation(
                 ref_bbox = t["ref_box"] if t["ref_box"] is not None else [0, 0, ref_img.height, ref_img.width]
                 sdg_bbox = t["sdg_box"]
 
+                perturb_ref = crop_perturb is not None and crop_perturb_target in ("ref", "both")
+                perturb_sdg = crop_perturb is not None and crop_perturb_target in ("sdg", "both")
+
+                ref_geom = crop_expansion_geometry(
+                    ref_img, ref_bbox,
+                    margin_ratio=bbox_margin, min_size=min_crop_size, upscale_factor=crop_upscale_factor
+                )
+                sdg_geom = crop_expansion_geometry(
+                    sdg_img, sdg_bbox,
+                    margin_ratio=bbox_margin, min_size=min_crop_size, upscale_factor=crop_upscale_factor
+                )
+
                 ref_crop = extract_context_crop(
                     ref_img, ref_bbox,
                     margin_ratio=bbox_margin, min_size=min_crop_size, upscale_factor=crop_upscale_factor
@@ -1496,6 +2033,17 @@ def run_bbox_crop_evaluation(
                     sdg_img, sdg_bbox,
                     margin_ratio=bbox_margin, min_size=min_crop_size, upscale_factor=crop_upscale_factor
                 )
+
+                if perturb_ref:
+                    ref_crop = apply_crop_perturbation(
+                        ref_crop, crop_perturb, ref_bbox, ref_geom,
+                        t["ref_image"], t["rubric_title"]
+                    )
+                if perturb_sdg:
+                    sdg_crop = apply_crop_perturbation(
+                        sdg_crop, crop_perturb, sdg_bbox, sdg_geom,
+                        t["sdg_image"], t["rubric_title"]
+                    )
 
                 b_ref_crops.append(ref_crop)
                 b_sdg_crops.append(sdg_crop)
@@ -1507,12 +2055,22 @@ def run_bbox_crop_evaluation(
                 })
 
             for metric_name, evaluator in evaluators.items():
-                if metric_name == "ours":
+                if metric_name in ("ours", "viescore"):
                     b_scores, b_details = evaluator.compute_similarity_batch(b_ref_crops, b_sdg_crops, b_labels)
                     for idx, s, det in zip(b_indices, b_scores, b_details):
-                        crop_tasks_registry[idx]["scores"]["ours"] = s
-                        crop_tasks_registry[idx]["status"] = det.get("status", "")
-                        crop_tasks_registry[idx]["visual_evidence"] = det.get("visual_evidence", "")
+                        crop_tasks_registry[idx]["scores"][metric_name] = s
+                        # Per-metric status: each metric's diagnostics must carry its own
+                        # status/visual_evidence, independent of other metrics in the same
+                        # job (a combined ours+viescore run must not relabel either tag).
+                        crop_tasks_registry[idx].setdefault("status_by_metric", {})[metric_name] = {
+                            "status": det.get("status", ""),
+                            "visual_evidence": det.get("visual_evidence", ""),
+                        }
+                        # Shared per-rubric field (single-metric back-compat): first
+                        # writer wins, so a viescore pass cannot clobber an ours status.
+                        if "visual_evidence" not in crop_tasks_registry[idx]:
+                            crop_tasks_registry[idx]["status"] = det.get("status", "")
+                            crop_tasks_registry[idx]["visual_evidence"] = det.get("visual_evidence", "")
 
                 elif metric_name.startswith("visual-likert-scale_") and "reranker" in metric_name:
                     b_scores, b_details = evaluator.compute_similarity_batch(b_ref_crops, b_sdg_crops, b_labels, metadata=b_metadata)
@@ -1539,6 +2097,10 @@ def run_bbox_crop_evaluation(
         if item["missing_in_sdg"]:
             for m in clean_metrics:
                 item["scores"][m] = 0.0
+                item.setdefault("status_by_metric", {})[m] = {
+                    "status": "Very Poor (Missing)",
+                    "visual_evidence": "Attribute was not detected in the generated image (bounding box missing).",
+                }
             item["status"] = "Very Poor (Missing)"
             item["visual_evidence"] = "Attribute was not detected in the generated image (bounding box missing)."
 
@@ -1565,6 +2127,11 @@ def run_bbox_crop_evaluation(
             rubric_entry["status"] = item["status"]
         if "visual_evidence" in item:
             rubric_entry["visual_evidence"] = item["visual_evidence"]
+        # Per-metric status bookkeeping: only present when more than one metric
+        # produced a status, so single-metric (legacy) runs stay byte-identical.
+        per_metric_status = item.get("status_by_metric")
+        if per_metric_status and len(per_metric_status) > 1:
+            rubric_entry["status_by_metric"] = per_metric_status
 
         summary_by_pair[p_idx]["rubric_scores"].append(rubric_entry)
 
@@ -1591,6 +2158,10 @@ def run_bbox_crop_evaluation(
         },
         "pair_details": list(summary_by_pair.values())
     }
+
+    if crop_perturb is not None:
+        final_summary["crop_perturb"] = crop_perturb["spec"]
+        final_summary["crop_perturb_target"] = crop_perturb_target
 
     return final_summary
 
@@ -1821,7 +2392,7 @@ def parse_args():
     parser.add_argument("--sdg_dir", type=str, default="", help="Directory containing SDG generated images")
     parser.add_argument("--pairs_json", type=str, default="", help="JSON list of {'ref_image': ..., 'sdg_image': ..., 'rubric_key': ...}")
     parser.add_argument("--rubrics_dir", type=str, default="assets/rubrics/amzn", help="Directory of rubric JSONs")
-    parser.add_argument("--output_dir", type=str, default="outputs/bbox_crop_eval", help="Output directory for results")
+    parser.add_argument("--output_dir", type=str, default="/dataset/woosung/Dreambench-Meticulous/outputs/bbox_crop_eval", help="Output directory for results")
     parser.add_argument("--rating_dir", type=str, default="", help="Rating directory where {metric}_bbox-crop_results.json will be saved")
     parser.add_argument("--cache_file", type=str, default="outputs/bbox_detections_cache.json", help="Persistent bbox cache JSON")
     parser.add_argument("--anchor_cache_dir", type=str, default="outputs/visual_likert_anchors", help="Directory to cache visual Likert distorted reference crops")
@@ -1830,13 +2401,15 @@ def parse_args():
     parser.add_argument("--vlm_model", type=str, default="Qwen/Qwen3-VL-32B-Instruct", help="Default VLM backbone (default: Qwen/Qwen3-VL-32B-Instruct)")
     parser.add_argument("--reranker_model", type=str, default="Qwen/Qwen3-VL-Reranker-2B", help="Model backbone for Qwen Reranker evaluation (default: Qwen/Qwen3-VL-Reranker-2B)")
     parser.add_argument("--judge_prompt", type=str, default="prompts/user_prompt_evaluate_with_crops.txt", help="Prompt file path for Ours VLM judging")
+    parser.add_argument("--viescore_model", type=str, default="/dataset/kwon/model/Qwen3-VL-32B-Instruct", help="VLM backbone for VIEScore judging (default: /dataset/kwon/model/Qwen3-VL-32B-Instruct)")
+    parser.add_argument("--viescore_prompt", type=str, default="prompts/VIEScore_resemblance.txt", help="Prompt file path for VIEScore judging")
     parser.add_argument("--backend", type=str, default="auto", choices=["auto", "vllm", "transformers"], help="VLM inference backend")
     parser.add_argument("--gpu_memory_utilization", type=float, default=0.88, help="vLLM GPU memory utilization fraction")
     parser.add_argument(
         "--metrics",
         nargs="*",
         default=["clip", "dino"],
-        choices=["clip", "dino", "qwen_reranker", "ours", "visual-likert-scale_qwen_reranker", "visual-likert-scale_ref-distorted_qwen_reranker", "visual-likert-scale_crop-distorted_qwen_reranker", "visual-likert-scale_vlm", "none"],
+        choices=["clip", "dino", "qwen_reranker", "ours", "viescore", "visual-likert-scale_qwen_reranker", "visual-likert-scale_ref-distorted_qwen_reranker", "visual-likert-scale_crop-distorted_qwen_reranker", "visual-likert-scale_vlm", "none"],
         help="Metrics to evaluate"
     )
     parser.add_argument("-c", "--category", "--categories", dest="categories", nargs="*", default=None, help="Filter evaluation to specific categories")
@@ -1845,6 +2418,29 @@ def parse_args():
     parser.add_argument("--bbox_margin", type=float, default=0.15, help="Context expansion ratio around bbox (default: 0.15)")
     parser.add_argument("--min_crop_size", type=int, default=224, help="Minimum dimension for Lanczos upscaling (default: 224)")
     parser.add_argument("--crop_upscale", type=float, default=1.0, help="Multiplicative crop upscale factor (default: 1.0)")
+    parser.add_argument(
+        "--crop_perturb",
+        type=str,
+        default="",
+        help="Crop-content perturbation spec (default: empty = OFF). ONE spec per run: "
+             "'occl-side-<pct>' (black strip over pct%% of the matched bbox area, side seeded per box), "
+             "'contrast-<pct>' or 'bright-<pct>' (PIL ImageEnhance on the whole crop, factor pct/100)"
+    )
+    parser.add_argument(
+        "--crop_perturb_target",
+        type=str,
+        default="ref",
+        choices=list(CROP_PERTURB_TARGETS),
+        help="Which crop the --crop_perturb spec applies to (default: ref)"
+    )
+    parser.add_argument(
+        "--judge_occlusion_note",
+        action="store_true",
+        help="Append the occlusion-exception note to the 'ours' judge prompt: the black strip "
+             "applied by an occl-side-* --crop_perturb spec is an INTENDED viewpoint/self-occlusion, "
+             "not a generation defect; judge occluded attributes on their visible portion. "
+             "Requires --crop_perturb occl-side-<pct>."
+    )
     parser.add_argument("--save_visualizations", action="store_true", help="Save annotated images with bbox overlays")
     parser.add_argument("--batch_size", type=int, default=128, help="Batch size for metric inference")
     parser.add_argument("--vllm_chunk_size", type=int, default=1024, help="Chunk size for vLLM detection batches to cap RAM usage")
@@ -1870,6 +2466,22 @@ def main():
         vis_dir_name = f"{vis_dir_name}{suffix}"
     vis_dir = (out_dir / vis_dir_name) if args.save_visualizations else None
     clean_metrics = [m for m in (args.metrics or []) if m != "none"]
+
+    # Crop-content perturbation hook (default OFF: no spec -> no-op everywhere below)
+    try:
+        crop_perturb = parse_crop_perturb_spec(args.crop_perturb)
+    except ValueError as e:
+        print(f"[Error] {e}")
+        sys.exit(2)
+    crop_perturb_target = args.crop_perturb_target
+    if crop_perturb is not None:
+        print(f"[CropPerturb] spec={crop_perturb['spec']} target={crop_perturb_target}")
+    if args.judge_occlusion_note:
+        if crop_perturb is None or not str(crop_perturb.get("spec", "")).startswith("occl-side-"):
+            print("[Error] --judge_occlusion_note is only valid with --crop_perturb occl-side-<pct> "
+                  "(the note describes the strip that spec applies).")
+            sys.exit(2)
+        print("[JudgeNote] occlusion-exception note appended to the 'ours' judge prompt.")
 
     # 1. Build Evaluation Pairs
     eval_pairs = []
@@ -2000,10 +2612,15 @@ def main():
         judge_model=judge_model,
         reranker_model=args.reranker_model,
         judge_prompt=args.judge_prompt,
+        viescore_model=getattr(args, "viescore_model", None),
+        viescore_prompt=getattr(args, "viescore_prompt", "prompts/VIEScore_resemblance.txt"),
         anchor_cache_dir=args.anchor_cache_dir,
         bbox_margin=args.bbox_margin,
         min_crop_size=args.min_crop_size,
         crop_upscale_factor=args.crop_upscale,
+        crop_perturb=crop_perturb,
+        crop_perturb_target=crop_perturb_target,
+        judge_occlusion_note=getattr(args, "judge_occlusion_note", False),
         visualize_dir=vis_dir,
         batch_size=args.batch_size,
         vllm_chunk_size=args.vllm_chunk_size,
@@ -2031,6 +2648,14 @@ def main():
                 for r_entry in p.get("rubric_scores", []):
                     r_copy = {k: v for k, v in r_entry.items() if k != "scores"}
                     r_copy["scores"] = {m: r_entry.get("scores", {}).get(m, 0.0)}
+                    # This metric's own status (not the shared one: in a combined
+                    # ours+viescore job the shared value belongs to whichever metric
+                    # ran first). Falls back to the shared fields for metrics that
+                    # never write a status (clip, dino, qwen_reranker, legacy runs).
+                    per_metric_status = r_entry.get("status_by_metric", {}).get(m)
+                    if per_metric_status is not None:
+                        r_copy["status"] = per_metric_status.get("status", "")
+                        r_copy["visual_evidence"] = per_metric_status.get("visual_evidence", "")
                     p_copy["rubric_scores"].append(r_copy)
                 metric_pair_details.append(p_copy)
 
@@ -2065,6 +2690,9 @@ def main():
                 "mean_scores": {m_tag: round(float(merged_mean_score), 6)},
                 "pair_details": merged_pair_details
             }
+            if crop_perturb is not None:
+                metric_results["crop_perturb"] = crop_perturb["spec"]
+                metric_results["crop_perturb_target"] = crop_perturb_target
 
             with open(m_details_file, "w", encoding="utf-8") as f:
                 json.dump(metric_results, f, indent=2)
