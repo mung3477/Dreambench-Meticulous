@@ -820,12 +820,11 @@ class MetMagRunner:
 
     # ---- detection ------------------------------------------------------------
 
-    def _build_detection_inputs(self, image_paths, rubrics):
+    def _build_detection_inputs(self, tasks):
+        """Production-style per-task vLLM inputs (`batch_detect_bboxes`): one
+        prompt per task, built from that task's OWN rubric set, so images with
+        different rubric lists can share one generate() call."""
         gg = self.bb
-        prompt = gg.build_detection_prompt(rubrics)
-        prompt_text = (f"<|im_start|>user\n<|vision_start|><|image_pad|>"
-                       f"<|vision_end|>{prompt}"
-                       f"<|im_end|>\n<|im_start|>assistant\n")
 
         def _load(path):
             try:
@@ -835,39 +834,55 @@ class MetMagRunner:
 
         inputs = []
         meta = []
+        # Image decoding is I/O-bound and dominates the per-task prompt build
+        # at scale, so loads run on a small thread pool while prompts are
+        # assembled per task below (merged: parallel loads + per-task rubrics).
         workers = min(16, max(4, os.cpu_count() or 8))
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            for path, img, err in ex.map(_load, image_paths):
-                if err is not None:
-                    log(f"    [Error] Failed to load image {path}: {err}")
-                    continue
-                inputs.append({
-                    "prompt": prompt_text,
-                    "multi_modal_data": {"image": img},
-                })
-                meta.append((path, img.width, img.height))
+            loaded = list(ex.map(_load, [t["image_path"] for t in tasks]))
+        for t, (path, img, err) in zip(tasks, loaded):
+            if err is not None:
+                log(f"    [Error] Failed to load image {path}: {err}")
+                continue
+            prompt = gg.build_detection_prompt(t["rubrics"])
+            inputs.append({
+                "prompt": (f"<|im_start|>user\n<|vision_start|><|image_pad|>"
+                           f"<|vision_end|>{prompt}"
+                           f"<|im_end|>\n<|im_start|>assistant\n"),
+                "multi_modal_data": {"image": img},
+            })
+            meta.append((t, img.width, img.height))
         return inputs, meta
 
-    def _detect_batch(self, image_paths, rubrics, batch_size, counter=None):
-        """Detect `image_paths`.
+    def _detect_batch(self, tasks, batch_size, counter=None):
+        """Detect `tasks` following the production
+        `VLMDetector.batch_detect_bboxes` vLLM flow.
+
+        Each task carries its own rubric set; the prompt is built per task and
+        tasks are batched into generate() calls ACROSS rubric sets. The cache
+        key is computed per task from its own titles before the call, so mixed
+        prompts cannot cross-contaminate results — this is what lets the run
+        actually reach `--det_batch_size` requests per call instead of one call
+        per rubric group.
+
+        tasks: [{"image_path": str, "rubrics": [rubric dicts]}, ...]
 
         batch_size=None -> vLLM batch-1 policy (one request per image, one
         generate() call per request); M0 uses this.
-        batch_size=N    -> vLLM batched policy (requests grouped N at a time);
-                          M1/M2/M3 use this.
+        batch_size=N    -> vLLM batched policy: each generate() call carries up
+        to N mixed-prompt requests; M1/M2/M3 use this.
 
         `counter` (a 1-element list) accumulates the number of VLM requests
         issued, so the manifest records how much detection work each variant
         actually asked for rather than only how long it took."""
         gg = self.bb
-        if not image_paths:
+        if not tasks:
             return {}
         out_map = {}
-        titles = [r["title"] for r in rubrics]
         chunk = getattr(self.args, "det_vllm_chunk_size", 1024)
-        groups = [image_paths[i:i + chunk] for i in range(0, len(image_paths), chunk)]
-        for paths_chunk in groups:
-            inputs, meta = self._build_detection_inputs(paths_chunk, rubrics)
+        groups = [tasks[i:i + chunk] for i in range(0, len(tasks), chunk)]
+        for tasks_chunk in groups:
+            inputs, meta = self._build_detection_inputs(tasks_chunk)
             if not inputs:
                 continue
             if batch_size is None:
@@ -885,8 +900,9 @@ class MetMagRunner:
             if counter is not None:
                 counter[0] += len(inputs)
             self._vlm_calls += n_calls
-            for (path, w, h), out in zip(meta, outputs):
-                key = self.detector.get_cache_key(path, titles)
+            for (t, w, h), out in zip(meta, outputs):
+                titles = [r["title"] for r in t["rubrics"]]
+                key = self.detector.get_cache_key(t["image_path"], titles)
                 boxes = gg.parse_vlm_bbox_json(out.outputs[0].text, w, h)
                 self.detector.cache[key] = boxes
                 out_map[key] = boxes
@@ -1045,17 +1061,17 @@ class MetMagRunner:
                                     "samples": 0, "ok": True, "error": None,
                                     "torch_allocator_peak_mib": None}
         else:
-            # One flat detection task list per phase, exactly the production
-            # shape: `run_bbox_crop_evaluation` builds {image_path, rubrics}
-            # tasks and calls `batch_detect_bboxes` once, which chunks by
-            # vllm_chunk_size and issues one generate() per chunk. The
-            # per-rubric-group loop that used to live here produced one group
-            # per rubric set (≈ one per ASIN, hence ~1 reference image each), so
-            # every generate() call carried 1-2 prompts and the phase ran
-            # ~500 sequential calls. Each task keeps its own pair's rubrics,
-            # because `batch_detect_bboxes` derives the cache key from *that*
-            # task's rubric titles — identical keys, and so identical
-            # `_ref_boxes_for` / M2-export semantics, as the grouped version.
+            # Reference detection follows the production
+            # VLMDetector.batch_detect_bboxes flow: one flat task list per
+            # phase, one task per reference with that reference's own rubric
+            # set, prompts built per task, and tasks batched into generate()
+            # calls ACROSS rubric sets. The cache key is derived per task from
+            # its own titles, so mixed prompts stay key-correct — identical
+            # `_ref_boxes_for` / M2-export semantics as the old per-rubric-group
+            # loop, which carried 1-2 prompts per call and ran ~500 sequential
+            # generate()s. M2/M3 emit one task per unique reference image — the
+            # in-run reuse the ablation measures; M0/M1 keep one task per pair,
+            # so every pair pays for its reference detection.
             seen_ref = set()
             ref_tasks = []
             for p, rubrics in zip(pairs, pair_rubrics):
@@ -1063,75 +1079,47 @@ class MetMagRunner:
                     continue
                 seen_ref.add(p["ref"])
                 ref_tasks.append({"image_path": p["ref"], "rubrics": rubrics})
+            # One `_detect_batch` call for the whole phase covers both policies:
+            # det_batch=None -> vLLM batch-1 requests (M0's by-design baseline;
+            # one generate() per image, so grouping by rubric set changes
+            # nothing at batch size 1 and M0's cost is intact); det_batch=N ->
+            # up to N mixed-prompt requests per generate() call. `_detect_batch`
+            # counts every request into `n_ref` and `self._vlm_calls`, and
+            # writes each result into `detector.cache`, so `_ref_boxes_for`'s
+            # cache fallback still finds keys for images that failed to load.
+            n_ref = [0]
             self._ref_detection_results = {}
             self._ref_detection_keys = set()
             with MeasuredPhase("ref_detection", self.gpu_index) as ph:
-                if det_batch is None:
-                    # M0's by-design baseline: batch-1 vLLM requests, issued
-                    # per rubric group as before (grouping changes nothing at
-                    # batch size 1 and keeps M0's cost intact).
-                    ref_groups = {}
-                    for task in ref_tasks:
-                        ref_groups.setdefault(id(task["rubrics"]),
-                                              (task["rubrics"], []))[1].append(
-                                                  task["image_path"])
-                    for rubrics, paths in ref_groups.values():
-                        self._ref_detection_results.update(
-                            self._detect_batch(paths, rubrics, det_batch))
-                        for path in paths:
-                            self._ref_detection_keys.add(
-                                self.detector.get_cache_key(
-                                    path, [r["title"] for r in rubrics]))
-                else:
-                    results_map = self.detector.batch_detect_bboxes(
-                        ref_tasks,
-                        batch_size=det_batch,
-                        vllm_chunk_size=getattr(args, "det_vllm_chunk_size", 1024))
-                    self._ref_detection_results.update(results_map)
-                    for task in ref_tasks:
-                        key = self.detector.get_cache_key(
-                            task["image_path"],
-                            [r["title"] for r in task["rubrics"]])
-                        self._ref_detection_keys.add(key)
-                        if key not in self._ref_detection_results:
-                            self._ref_detection_results[key] = self.detector.cache.get(key, [])
-                    self._vlm_calls += math.ceil(
-                        len(ref_tasks) / float(max(1, getattr(args, "det_vllm_chunk_size", 1024))))
+                self._ref_detection_results.update(
+                    self._detect_batch(ref_tasks, det_batch, n_ref))
+                for t in ref_tasks:
+                    self._ref_detection_keys.add(
+                        self.detector.get_cache_key(
+                            t["image_path"], [r["title"] for r in t["rubrics"]]))
             phases["ref_detection_s"] = ph.seconds
-            phases["n_ref_detections"] = len(ref_tasks)
+            phases["n_ref_detections"] = n_ref[0]
             gpu["ref_detection"] = ph.gpu
         self._reuse_ref = reuse_ref
 
         # --- generated detections: one task per (pair, gen) in every variant
         # (each generated image belongs to exactly one pair) ---
         # Same production shape as the reference phase above: one flat task
-        # list, one `batch_detect_bboxes` call, one generate() per
-        # vllm_chunk_size chunk. Each task carries its own pair's rubrics, which
+        # list, one `_detect_batch` call, prompts built per task and batched
+        # across rubric sets. Each task carries its own pair's rubrics, which
         # is what the registry lookup below needs (the detector's cache key
         # hashes the rubric *titles*, and a generated image detected with
         # another pair's rubrics would write a key the lookup can never hit).
+        # No dedup: no variant caches generated detections across pairs, so
+        # every pair is detected exactly once in every variant.
         gen_tasks = [{"image_path": p["gen"], "rubrics": rubrics}
                      for p, rubrics in zip(pairs, pair_rubrics)]
+        n_gen = [0]
         gen_results = {}
         with MeasuredPhase("gen_detection", self.gpu_index) as ph:
-            if det_batch is None:
-                # M0's batch-1 baseline, grouped by rubric set as before.
-                gen_groups = {}
-                for task in gen_tasks:
-                    gen_groups.setdefault(id(task["rubrics"]),
-                                          (task["rubrics"], []))[1].append(
-                                              task["image_path"])
-                for rubrics, paths in gen_groups.values():
-                    gen_results.update(self._detect_batch(paths, rubrics, det_batch))
-            else:
-                gen_results.update(self.detector.batch_detect_bboxes(
-                    gen_tasks,
-                    batch_size=det_batch,
-                    vllm_chunk_size=getattr(args, "det_vllm_chunk_size", 1024)))
-                self._vlm_calls += math.ceil(
-                    len(gen_tasks) / float(max(1, getattr(args, "det_vllm_chunk_size", 1024))))
+            gen_results = self._detect_batch(gen_tasks, det_batch, n_gen)
         phases["gen_detection_s"] = ph.seconds
-        phases["n_gen_detections"] = len(gen_tasks)
+        phases["n_gen_detections"] = n_gen[0]
         gpu["gen_detection"] = ph.gpu
         phases["n_vlm_calls"] = self._vlm_calls
 

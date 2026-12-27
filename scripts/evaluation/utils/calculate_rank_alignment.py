@@ -26,7 +26,7 @@ def parse_args():
     parser.add_argument(
         "--rating_dir",
         type=str,
-        default="/root/Desktop/workspace/woosung/commercial-dreambench/rating/amzn_distorted/qwen-image-edit",
+        default="/root/Desktop/workspace/woosung/commercial-dreambench/rating/amzn_distorted/flux-klein",
         help="Path to rating directory containing model subfolders with JSON evaluation results."
     )
     parser.add_argument(
@@ -54,11 +54,17 @@ metric_files = {
     "DINO": "dino_results.json",
     "DreamBench++": "dreambench_plus_results.json",
     "VIEScore": "viescore_results.json",
-    "Qwen-Reranker": "qwen_reranker_results.json",
+    "keypoints": "keypoints_results.json",
+    # "Qwen-Reranker": "qwen_reranker_results.json",
     "CLIP_bbox-crop": "clip_bbox-crop_results.json",
     "DINO_bbox-crop": "dino_bbox-crop_results.json",
-    "Qwen-Reranker_bbox-crop": "qwen_reranker_bbox-crop_results.json",
-    "Ours_bbox-crop": "ours_bbox-crop_results.json",
+    # "Qwen-Reranker_bbox-crop": "qwen_reranker_bbox-crop_results.json",
+    # "Qwen3-VL-32B_bbox-crop": "ours_bbox-crop_results.json",
+    # "Qwen3-VL-32B_bbox-crop_reversed": "ours-Qwen3-VL-32B-Instruct_image-reversed_bbox-crop_results.json",
+    "Qwen3-VL-8B_bbox-crop": "ours-Qwen3-VL-8B-Instruct_bbox-crop_results.json",
+    # "Qwen3-VL-8B_bbox-crop_reversed": "ours-Qwen3-VL-8B-Instruct_image-reversed_bbox-crop_results.json",
+    # "GLM-4.6V-Flash_bbox-crop": "ours-GLM-4.6V-Flash_bbox-crop_results.json",
+    # "InternVL3-8B_bbox-crop": "ours-InternVL3-8B_bbox-crop_results.json",
     # "Visual-Likert-Scale_Qwen-Reranker_bbox-crop": "visual-likert-scale_qwen_reranker_bbox-crop_results.json",
     # "Visual-Likert-Scale_Ref-Distorted_Qwen-Reranker_bbox-crop": "visual-likert-scale_ref-distorted_qwen_reranker_bbox-crop_results.json",
     # "Visual-Likert-Scale_Crop-Distorted_Qwen-Reranker_bbox-crop": "visual-likert-scale_crop-distorted_qwen_reranker_bbox-crop_results.json"
@@ -70,7 +76,7 @@ noise_strength_seq = [
     # ("noised-1.0x_masked-dino-adaptive_height-ratio-1.0_timestep-10", 2),
     # ("noised-0.875x_masked-dino-adaptive_height-ratio-1.0_timestep-10", 3),
     # ("noised-0.75x_masked-dino-adaptive_height-ratio-1.0_timestep-10", 4),
-    # ("noised-0.625x_masked-dino-adaptive_height-ratio-1.0_timestep-10", 5),
+    ("noised-0.625x_masked-dino-adaptive_height-ratio-1.0_timestep-10", 5),
     # ("noised-0.5x_masked-dino-adaptive_height-ratio-1.0_timestep-10", 6),
     # ("noised-0.375x_masked-dino-adaptive_height-ratio-1.0_timestep-10", 7),
     ("noised-0.25x_masked-dino-adaptive_height-ratio-1.0_timestep-10", 8),
@@ -390,10 +396,10 @@ def main():
             # # "Kendall Tau-a (Penalized)": res_strength["kendall_tau_a_mean"],
             # # "Kendall Tau-b (Standard)": res_strength["kendall_tau_b_mean"],
             # # "Spearman Rho": res_strength["spearman_rho_mean"],
-            # # "Pearson R": res_strength["pearson_r_mean"],
-            # # "Somers D": res_strength["somers_d_mean"],
-            # "Std Concordance %": res_strength["std_concordance_mean"],
-            # "Strict Monotonic %": res_strength["strict_monotonic_pct"]
+            "Pearson R": res_strength["pearson_r_mean"],
+            "Somers D": res_strength["somers_d_mean"],
+            "Std Concordance %": res_strength["std_concordance_mean"],
+            "Strict Monotonic %": res_strength["strict_monotonic_pct"]
         })
 
         # results.append({

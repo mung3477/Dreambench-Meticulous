@@ -162,9 +162,12 @@ def get_available_metric_map(eval_mode: str = "all") -> Dict[str, str]:
 def load_model_scores(rating_dir: str, model_name: str, metric_map: Dict[str, str], excluded_keys: set) -> Dict[str, Dict[str, float]]:
     """
     Loads all metric scores for a given model directory.
+    Prioritizes {rating_dir}/{model_name}/original if present, falling back to {rating_dir}/{model_name}.
     Returns: {metric_name: {sample_key: score}}
     """
-    model_dir = os.path.join(rating_dir, model_name)
+    model_dir = os.path.join(rating_dir, model_name, "original")
+    if not os.path.isdir(model_dir):
+        model_dir = os.path.join(rating_dir, model_name)
     if not os.path.isdir(model_dir):
         return {}
 

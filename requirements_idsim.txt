@@ -1,0 +1,9 @@
+# ID-Sim (CVPR 2026, https://github.com/JuliaChae/id_sim) evaluation environment: torch stack, DINOv3/DINOv2 backbones, and the id-sim package from git
+torch==2.4.1
+torchvision==0.19.1
+numpy<2
+Pillow
+tqdm
+huggingface-hub
+transformers==4.46.3  # pinned: transformers 5.x requires torch>=2.6 (no torch support detected with torch==2.4.1) and breaks peft/id_sim import
+id-sim @ git+https://github.com/JuliaChae/id_sim.git@dev

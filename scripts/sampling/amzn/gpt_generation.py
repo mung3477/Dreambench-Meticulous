@@ -10,8 +10,8 @@ from tqdm import tqdm
 from PIL import Image, ImageOps
 from openai import OpenAI
 
-# Paste the key here, or leave it empty and export OPENAI_API_KEY / pass --api_key.
-API_KEY = ""
+# Leave empty and export OPENAI_API_KEY / pass --api_key.
+API_KEY = os.environ.get("OPENAI_API_KEY", "")
 
 def save_auxiliary_files(ref_image_path, gt_var_src_path, var_file, prompt, asin_out_dir):
     """Save reference image, GT variation image, and prompt txt file if missing."""
@@ -64,14 +64,14 @@ def as_png_upload(path):
 
 def main():
     parser = argparse.ArgumentParser(description="OpenAI image-edit generation benchmark script for AMZN dataset")
-    parser.add_argument('--data_dir', type=str, default='/home/daewon/Dreambench-Meticulous/assets/data/amzn')
-    parser.add_argument('--metadata_filename', type=str, default='prompt-updated_metadata.json', help="Metadata filename to read (default: prompt-updated_metadata.json)")
-    parser.add_argument('--samples_dir', type=str, default='/home/daewon/Dreambench-Meticulous/samples/amzn/GPT')
+    parser.add_argument('--data_dir', type=str, default='/root/Desktop/workspace/woosung/commercial-dreambench/assets/data/amzn')
+    parser.add_argument('--metadata_filename', type=str, default='metadata.json', help="Metadata filename to read (default: prompt-updated_metadata.json)")
+    parser.add_argument('--samples_dir', type=str, default='/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn/GPT-image-2')
     parser.add_argument('--category', type=str, default=None, help="Process only a specific category folder (e.g. raw_meta_Appliances)")
     parser.add_argument('--product', type=str, default=None, help="Process only a specific product ASIN")
     parser.add_argument('--model', type=str, default="gpt-image-2", help="Image model id available to your account")
     parser.add_argument('--size', type=str, default="1024x1024")
-    parser.add_argument('--quality', type=str, default="high", choices=["low", "medium", "high", "auto"])
+    parser.add_argument('--quality', type=str, default="medium", choices=["low", "medium", "high", "auto"])
     parser.add_argument('--max_retries', type=int, default=3, help="Retries per image on API errors")
     parser.add_argument('--api_key', type=str, default=None, help="Overrides API_KEY / OPENAI_API_KEY")
     parser.add_argument('--skip_existing', type=str, default="True", help="Skip existing files ('True' or 'False')")
@@ -175,7 +175,7 @@ def main():
                     size=args.size,
                     quality=args.quality,
                 )
-                
+
                 # The API returns base64 PNG; re-encode to whatever out_path asks for
                 image = Image.open(io.BytesIO(base64.b64decode(result.data[0].b64_json)))
                 image.convert("RGB").save(out_path)
