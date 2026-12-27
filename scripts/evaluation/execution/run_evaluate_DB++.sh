@@ -1,9 +1,14 @@
 #!/bin/bash
+# Keep an absolute default when it exists on this host; else use the fallback.
+_resolve_dir() { if [ -d "$1" ]; then echo "$1"; else echo "$2"; fi; }
 set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}"
 
 # Default values
 GPU_NUM=4
-RATING_DIR="/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn/GPT-image-2"
+RATING_DIR="${RATING_DIR:-$(_resolve_dir /home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn/GPT-image-2 "${PROJECT_ROOT}/rating/amzn/GPT-image-2")}"
 DATA_DIR="/dataset/woosung/Dreambench-Meticulous/assets/data/amzn"
 SAMPLES_DIR="/dataset/woosung/Dreambench-Meticulous/samples/amzn/GPT-image-2"
 # SAMPLES_DIR="/root/Desktop/workspace/woosung/flowfixer/temp"

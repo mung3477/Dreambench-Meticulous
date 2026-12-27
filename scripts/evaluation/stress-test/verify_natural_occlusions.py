@@ -67,7 +67,9 @@ def main():
     parser.add_argument('--batch-size', type=int, default=8)
     parser.add_argument('--tensor-parallel-size', type=int, default=1)
     parser.add_argument('--gpu-memory-utilization', type=float, default=0.85)
-    parser.add_argument('--model', default='/dataset/kwon/model/Qwen3-VL-8B-Instruct')
+    parser.add_argument('--model', default=('/dataset/kwon/model/Qwen3-VL-8B-Instruct'
+                                            if Path('/dataset/kwon/model/Qwen3-VL-8B-Instruct').is_dir()
+                                            else 'Qwen/Qwen3-VL-8B-Instruct'))
     args = parser.parse_args()
     chosen, tasks = prepare()
     print(f"Preflight: {len(chosen)} sequences, {len(tasks)} rubric rows, {sum(not t['skipped'] for t in tasks)} calls, {sum(t['skipped'] for t in tasks)} skips", flush=True)

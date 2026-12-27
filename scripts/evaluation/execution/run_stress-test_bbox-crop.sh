@@ -84,6 +84,18 @@
 # runner exits 0 before starting the next job. Completed jobs and merged rating
 # files stay on disk and --skip_if_done makes reruns resumable.
 # ============================================================================
+# Resolve checkpoint paths portably: keep the absolute H100 checkpoint path when
+# it exists on this host; otherwise fall back to the HF hub name (resolved via
+# HF_HOME / HF_HUB_CACHE, e.g. offline from a local hub cache).
+_resolve_model() { if [ -d "$1" ]; then echo "$1"; else echo "$2"; fi; }
+# HF hub cache: keep the shared H100 cache when present, else derive from HF_HOME.
+_default_hub_cache() {
+    if [ -d /dataset/chanyeong/hf_home/hub ]; then
+        echo /dataset/chanyeong/hf_home/hub
+    else
+        echo "${HF_HOME:-$HOME/.cache/huggingface}/hub"
+    fi
+}
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -105,7 +117,7 @@ STOP_FILE="${STRESS_DIR}/STOP"
 RATING_ROOT="${PROJECT_ROOT}/rating/stress-test/flux-klein"
 OUTPUT_ROOT="${PROJECT_ROOT}/outputs/bbox_crop_eval/stress-test/flux-klein"
 
-JUDGE_MODEL="${JUDGE_MODEL:-/dataset/kwon/model/Qwen3-VL-8B-Instruct}"
+JUDGE_MODEL="${JUDGE_MODEL:-$(_resolve_model /dataset/kwon/model/Qwen3-VL-8B-Instruct Qwen/Qwen3-VL-8B-Instruct)}"
 # Metrics to score each crop pair with; space-separated and passed straight to the
 # evaluator's --metrics. Default 'ours' reproduces the legacy run byte-for-byte.
 # Add 'clip' and/or 'viescore' for additional scores (e.g. "ours clip viescore");
@@ -113,8 +125,8 @@ JUDGE_MODEL="${JUDGE_MODEL:-/dataset/kwon/model/Qwen3-VL-8B-Instruct}"
 # overwrite each other.
 METRICS="${METRICS:-ours}"
 # VLM judge for the VIEScore metric (only used when 'viescore' is in METRICS).
-VIESCORE_MODEL="${VIESCORE_MODEL:-/dataset/kwon/model/Qwen3-VL-32B-Instruct}"
-HUB_CACHE="${HF_HUB_CACHE:-/dataset/chanyeong/hf_home/hub}"
+VIESCORE_MODEL="${VIESCORE_MODEL:-$(_resolve_model /dataset/kwon/model/Qwen3-VL-32B-Instruct Qwen/Qwen3-VL-32B-Instruct)}"
+HUB_CACHE="${HF_HUB_CACHE:-$(_default_hub_cache)}"
 HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 
 # ----------------------------------------------------------------------------
@@ -551,6 +563,8 @@ for entry in "${selected[@]}"; do
         rc=$?
     fi
     set -e
+
+
     end_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
     python3 - "$MANIFEST" "$(job_id "${idx}")" "${GPU}" "${SHARD_I}" "${SHARD_K}" "${rung}" "${cond}" \

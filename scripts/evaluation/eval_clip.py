@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 def log_eval_summary(metric_name, model_name, num_images, overall_mean):
     kst = timezone(timedelta(hours=9))
     now_kst = datetime.now(kst).strftime('%Y-%m-%d %H:%M:%S KST')
-    log_dir = '/root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/log'
+    log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts', 'evaluation', 'log')
     os.makedirs(log_dir, exist_ok=True)
     
     filename_map = {

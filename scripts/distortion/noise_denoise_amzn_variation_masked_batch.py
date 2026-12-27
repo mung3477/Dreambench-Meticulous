@@ -23,14 +23,18 @@ def parse_args():
     parser.add_argument(
         "--data_dir",
         type=str,
-        default="/root/Desktop/workspace/woosung/commercial-dreambench/assets/data/amzn",
-        help="Path to the dataset directory containing category subdirectories."
+        default=("/root/Desktop/workspace/woosung/commercial-dreambench/assets/data/amzn"
+                 if os.path.isdir("/root/Desktop/workspace/woosung/commercial-dreambench/assets/data/amzn")
+                 else "assets/data/amzn"),
+        help="Path to the dataset directory containing category subdirectories (absolute path when present, else repo-relative)."
     )
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn",
-        help="Base path to the directory where results will be saved."
+        default=("/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn"
+                 if os.path.isdir("/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn")
+                 else "samples/amzn"),
+        help="Base path to the directory where results will be saved (absolute path when present, else repo-relative)."
     )
     parser.add_argument(
         "--scale_factor",

@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 def log_eval_summary(metric_name, model_name, num_images, overall_mean):
     kst = timezone(timedelta(hours=9))
     now_kst = datetime.now(kst).strftime('%Y-%m-%d %H:%M:%S KST')
-    log_dir = '/root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/log'
+    log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts', 'evaluation', 'log')
     os.makedirs(log_dir, exist_ok=True)
 
     filename_map = {
@@ -289,8 +289,8 @@ def main():
     parser.add_argument('--category', type=str, default=None, help="Process only a specific category folder")
     parser.add_argument('--subject', type=str, default=None, help="Process only a specific subject")
     parser.add_argument('--model', type=str, nargs="+", default=None, help="Process specific model name(s)")
-    parser.add_argument('--model_name', type=str, default='/dataset/kwon/model/Qwen3-VL-32B-Instruct', help="Pretrained VLM name/path")
-    parser.add_argument('--prompts_dir', type=str, default='/home/gpuuser/woosung/Dreambench-Meticulous/prompts', help="Directory containing prompt files")
+    parser.add_argument('--model_name', type=str, default=('/dataset/kwon/model/Qwen3-VL-32B-Instruct' if os.path.isdir('/dataset/kwon/model/Qwen3-VL-32B-Instruct') else 'Qwen/Qwen3-VL-32B-Instruct'), help="Pretrained VLM name/path (absolute H100 checkpoint when present, else HF hub name)")
+    parser.add_argument('--prompts_dir', type=str, default=('/home/gpuuser/woosung/Dreambench-Meticulous/prompts' if os.path.isdir('/home/gpuuser/woosung/Dreambench-Meticulous/prompts') else 'prompts'), help="Directory containing prompt files (absolute path when present, else repo-relative)")
     parser.add_argument('--out_dir', type=str, default='/tmp', help="Temp output folder for resizing")
     parser.add_argument('--max_retry', type=int, default=3, help="Max retry limit for VLM parsing")
     parser.add_argument('--remove_bg', type=str, default="False", help="Evaluate against background-removed reference image ('True' or 'False')")

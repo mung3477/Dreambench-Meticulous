@@ -1,5 +1,10 @@
 #!/bin/bash
+# Resolve checkpoint paths portably: keep the absolute H100 checkpoint path when
+# it exists on this host; otherwise fall back to the HF hub name (resolved via
+# HF_HOME / HF_HUB_CACHE, e.g. offline from a local hub cache).
+_resolve_model() { if [ -d "$1" ]; then echo "$1"; else echo "$2"; fi; }
 set -e
+
 
 # ==============================================================================
 # Base Configuration & Paths
@@ -23,7 +28,7 @@ GENERATE_SCRIPT="${PROJECT_ROOT}/scripts/evaluation/generate_rubrics_efficient.p
 
 # Default Execution Configuration
 CUDA_DEVICE="${CUDA_DEVICE:-6}"
-MODEL_NAME="${MODEL_NAME:-/dataset/kwon/model/Qwen3-VL-32B-Instruct}"
+MODEL_NAME="${MODEL_NAME:-$(_resolve_model /dataset/kwon/model/Qwen3-VL-32B-Instruct Qwen/Qwen3-VL-32B-Instruct)}"
 BATCH_SIZE="${BATCH_SIZE:-8}"
 GPU_MEM="${GPU_MEM:-0.9}"
 GRANULARITIES="${GRANULARITIES:-coarse}"

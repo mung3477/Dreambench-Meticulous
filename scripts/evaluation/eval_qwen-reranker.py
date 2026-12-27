@@ -23,7 +23,7 @@ from tqdm import tqdm
 def log_eval_summary(metric_name, model_name, num_images, overall_mean):
     kst = timezone(timedelta(hours=9))
     now_kst = datetime.now(kst).strftime('%Y-%m-%d %H:%M:%S KST')
-    log_dir = '/root/Desktop/workspace/woosung/commercial-dreambench/scripts/evaluation/log'
+    log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts', 'evaluation', 'log')
     os.makedirs(log_dir, exist_ok=True)
 
     filename = "qwen_reranker_eval.log"
@@ -149,9 +149,13 @@ def get_generated_images(subj_dir):
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Evaluate SDG subject consistency using Qwen3-VL-Reranker-2B")
-    parser.add_argument('--samples_dir', type=str, default='/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn', help="Directory containing target samples")
+    parser.add_argument('--samples_dir', type=str, default=('/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn'
+                                                             if os.path.isdir('/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn')
+                                                             else 'samples/amzn'), help="Directory containing target samples (absolute path when present, else repo-relative)")
     parser.add_argument('--rating_dir', type=str, default=None, help="Directory to save evaluation ratings")
-    parser.add_argument('--data_dir', type=str, default='/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn/original', help="Directory containing original reference images")
+    parser.add_argument('--data_dir', type=str, default=('/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn/original'
+                                                         if os.path.isdir('/root/Desktop/workspace/woosung/commercial-dreambench/samples/amzn/original')
+                                                         else 'samples/amzn/original'), help="Directory containing original reference images (absolute path when present, else repo-relative)")
     parser.add_argument('--category', type=str, default=None, help="Process only a specific category folder")
     parser.add_argument('--subject', type=str, default=None, help="Process only a specific subject")
     parser.add_argument('--model', type=str, nargs='+', default=None, help="Process specific model name(s)")

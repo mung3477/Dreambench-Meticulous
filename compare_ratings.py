@@ -36,7 +36,9 @@ def main():
     parser.add_argument(
         "--base-dir",
         type=Path,
-        default=Path("/root/Desktop/workspace/woosung/commercial-dreambench/rating/amzn"),
+        default=(Path("/root/Desktop/workspace/woosung/commercial-dreambench/rating/amzn")
+                 if Path("/root/Desktop/workspace/woosung/commercial-dreambench/rating/amzn").exists()
+                 else Path("rating/amzn")),
         help="Base directory containing model ratings",
     )
     parser.add_argument(

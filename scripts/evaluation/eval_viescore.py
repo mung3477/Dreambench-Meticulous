@@ -265,7 +265,9 @@ def main():
     parser.add_argument('--subject', type=str, default=None, help="Process only a specific subject")
     parser.add_argument('--model', type=str, default=None, help="Process only a specific model name")
     parser.add_argument('--model_name', type=str, default='Qwen/Qwen3-VL-32B-Instruct', help="Pretrained VLM name/path")
-    parser.add_argument('--prompt_file', type=str, default='/root/Desktop/workspace/woosung/commercial-dreambench/prompts/VIEScore_resemblance.txt', help="Path to VIEScore_resemblance.txt")
+    parser.add_argument('--prompt_file', type=str, default=('/root/Desktop/workspace/woosung/commercial-dreambench/prompts/VIEScore_resemblance.txt'
+                                                             if os.path.exists('/root/Desktop/workspace/woosung/commercial-dreambench/prompts/VIEScore_resemblance.txt')
+                                                             else 'prompts/VIEScore_resemblance.txt'), help="Path to VIEScore_resemblance.txt (absolute path when present, else repo-relative)")
     parser.add_argument('--out_dir', type=str, default='/tmp', help="Temp output folder for resizing")
     parser.add_argument('--max_retry', type=int, default=3, help="Max retry limit for VLM parsing")
     parser.add_argument('--remove_bg', type=str, default="False", help="Evaluate against background-removed reference image ('True' or 'False')")

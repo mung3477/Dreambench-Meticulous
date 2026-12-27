@@ -3,6 +3,7 @@
 import argparse
 import json
 import mimetypes
+import os
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -10,7 +11,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-ROOT = Path('/dataset/woosung/models')
+# Models/run root: H100 absolute path when present, else the repo-local models/.
+ROOT = Path(os.environ.get('DREAMBENCH_MODELS_ROOT', '/dataset/woosung/models'))
+if not ROOT.exists():
+    ROOT = Path(__file__).resolve().parents[2] / 'models'
 DEFAULT_MANIFEST = ROOT / 'metmag-dpo-pairs_2026-11-18/pairs.jsonl'
 DEFAULTS = [ROOT / f'{name}-heldout-generation_2026-11-18/results/images'
             for name in ('base', 'metmag', 'dinov2')]

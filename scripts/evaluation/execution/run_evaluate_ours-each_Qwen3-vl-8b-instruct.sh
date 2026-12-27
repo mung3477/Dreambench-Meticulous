@@ -1,5 +1,10 @@
 #!/bin/bash
+# Resolve checkpoint paths portably: keep the absolute H100 checkpoint path when
+# it exists on this host; otherwise fall back to the HF hub name (resolved via
+# HF_HOME / HF_HUB_CACHE, e.g. offline from a local hub cache).
+_resolve_model() { if [ -d "$1" ]; then echo "$1"; else echo "$2"; fi; }
 set -e
+
 
 # ==============================================================================
 # Base Configuration & Paths
@@ -30,7 +35,7 @@ fi
 SAMPLING_MODELS=(original noised-{0.625,0.25}x_masked-dino-adaptive_height-ratio-1.0_timestep-10)
 MODES=${MODES:-"each_item"}
 CUDA_DEVICE="${CUDA_DEVICE:-4}"
-JUDGE_MODEL="${JUDGE_MODEL:-/dataset/kwon/model/Qwen3-VL-8B-Instruct}"
+JUDGE_MODEL="${JUDGE_MODEL:-$(_resolve_model /dataset/kwon/model/Qwen3-VL-8B-Instruct Qwen/Qwen3-VL-8B-Instruct)}"
 
 # Parse CLI arguments
 EXTRA_ARGS=()

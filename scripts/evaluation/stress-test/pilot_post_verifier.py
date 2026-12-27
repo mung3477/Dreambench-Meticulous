@@ -95,7 +95,9 @@ def main():
     parser.add_argument("--input-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--rubrics-dir", type=Path, required=True)
-    parser.add_argument("--model", default="/dataset/kwon/model/Qwen3-VL-8B-Instruct")
+    parser.add_argument("--model", default=("/dataset/kwon/model/Qwen3-VL-8B-Instruct"
+                                            if Path("/dataset/kwon/model/Qwen3-VL-8B-Instruct").is_dir()
+                                            else "Qwen/Qwen3-VL-8B-Instruct"))
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--expected-pairs", type=int, default=5)
     args = parser.parse_args()

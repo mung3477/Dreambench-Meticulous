@@ -42,7 +42,11 @@ if DISTORTION_LIB_DIR not in sys.path:
     sys.path.insert(0, DISTORTION_LIB_DIR)
 from mask_dino_adaptive import get_common_object_name  # noqa: E402
 
-DEFAULT_MTG_REPO = "/root/Desktop/workspace/woosung/commercial-dreambench/mind-the-glitch"
+DEFAULT_MTG_REPO = (
+    "/root/Desktop/workspace/woosung/commercial-dreambench/mind-the-glitch"
+    if os.path.isdir("/root/Desktop/workspace/woosung/commercial-dreambench/mind-the-glitch")
+    else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mind-the-glitch")
+)
 
 # GroundingDINO detection policy, mirroring
 # scripts/distortion/lib/mask_dino_adaptive.py:

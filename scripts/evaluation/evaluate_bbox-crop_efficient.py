@@ -59,6 +59,18 @@ import torch.nn.functional as F
 from tqdm import tqdm
 
 
+def _resolve_model_path(default_path: str, hf_name: str) -> str:
+    """Use the absolute checkpoint directory when present on this host (H100);
+    otherwise fall back to the HF hub name, resolved via HF_HOME/HF_HUB_CACHE."""
+    return default_path if os.path.isdir(default_path) else hf_name
+
+
+def _resolve_output_dir(default_path: str, repo_relative: str) -> str:
+    """Keep the H100 data-root output dir when its parent exists on this host;
+    otherwise default to the repo-relative directory."""
+    return default_path if os.path.isdir(os.path.dirname(default_path)) else repo_relative
+
+
 # ==============================================================================
 # 1. Rubric Loading & Formatting
 # ==============================================================================
@@ -1262,7 +1274,7 @@ class VIEScoreEvaluator:
     """
     def __init__(
         self,
-        model_name: str = "/dataset/kwon/model/Qwen3-VL-32B-Instruct",
+        model_name: str = _resolve_model_path("/dataset/kwon/model/Qwen3-VL-32B-Instruct", "Qwen/Qwen3-VL-32B-Instruct"),
         prompt_path: Optional[Union[str, Path]] = "prompts/VIEScore_resemblance.txt",
         backend: str = "auto",
         gpu_memory_utilization: float = 0.88,
@@ -2453,7 +2465,7 @@ def parse_args():
     parser.add_argument("--sdg_dir", type=str, default="", help="Directory containing SDG generated images")
     parser.add_argument("--pairs_json", type=str, default="", help="JSON list of {'ref_image': ..., 'sdg_image': ..., 'rubric_key': ...}")
     parser.add_argument("--rubrics_dir", type=str, default="assets/rubrics/amzn", help="Directory of rubric JSONs")
-    parser.add_argument("--output_dir", type=str, default="/dataset/woosung/Dreambench-Meticulous/outputs/bbox_crop_eval", help="Output directory for results")
+    parser.add_argument("--output_dir", type=str, default=_resolve_output_dir("/dataset/woosung/Dreambench-Meticulous/outputs/bbox_crop_eval", "outputs/bbox_crop_eval"), help="Output directory for results (H100 data-root path when present, else repo-relative)")
     parser.add_argument("--rating_dir", type=str, default="", help="Rating directory where {metric}_bbox-crop_results.json will be saved")
     parser.add_argument("--cache_file", type=str, default="outputs/bbox_detections_cache.json", help="Persistent bbox cache JSON")
     parser.add_argument("--anchor_cache_dir", type=str, default="outputs/visual_likert_anchors", help="Directory to cache visual Likert distorted reference crops")
@@ -2462,7 +2474,7 @@ def parse_args():
     parser.add_argument("--vlm_model", type=str, default="Qwen/Qwen3-VL-32B-Instruct", help="Default VLM backbone (default: Qwen/Qwen3-VL-32B-Instruct)")
     parser.add_argument("--reranker_model", type=str, default="Qwen/Qwen3-VL-Reranker-2B", help="Model backbone for Qwen Reranker evaluation (default: Qwen/Qwen3-VL-Reranker-2B)")
     parser.add_argument("--judge_prompt", type=str, default="prompts/user_prompt_evaluate_with_crops.txt", help="Prompt file path for Ours VLM judging")
-    parser.add_argument("--viescore_model", type=str, default="/dataset/kwon/model/Qwen3-VL-32B-Instruct", help="VLM backbone for VIEScore judging (default: /dataset/kwon/model/Qwen3-VL-32B-Instruct)")
+    parser.add_argument("--viescore_model", type=str, default=_resolve_model_path("/dataset/kwon/model/Qwen3-VL-32B-Instruct", "Qwen/Qwen3-VL-32B-Instruct"), help="VLM backbone for VIEScore judging (default: /dataset/kwon/model/Qwen3-VL-32B-Instruct when present, else Qwen/Qwen3-VL-32B-Instruct)")
     parser.add_argument("--viescore_prompt", type=str, default="prompts/VIEScore_resemblance.txt", help="Prompt file path for VIEScore judging")
     parser.add_argument("--backend", type=str, default="auto", choices=["auto", "vllm", "transformers"], help="VLM inference backend")
     parser.add_argument("--gpu_memory_utilization", type=float, default=0.88, help="vLLM GPU memory utilization fraction")

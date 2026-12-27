@@ -1,5 +1,10 @@
 #!/bin/bash
+# Resolve checkpoint paths portably: keep the absolute H100 checkpoint path when
+# it exists on this host; otherwise fall back to the HF hub name (resolved via
+# HF_HOME / HF_HUB_CACHE, e.g. offline from a local hub cache).
+_resolve_model() { if [ -d "$1" ]; then echo "$1"; else echo "$2"; fi; }
 set -e
+
 
 # ==============================================================================
 # Base Configuration & Paths
@@ -57,7 +62,7 @@ BBOX_MARGIN=0.15
 MIN_CROP_SIZE=224
 METRICS=${METRICS:-"ours"}
 CUDA_DEVICE="${CUDA_DEVICE:-7}"
-JUDGE_MODEL="${JUDGE_MODEL:-/dataset/kwon/model/InternVL3-8B}"
+JUDGE_MODEL="${JUDGE_MODEL:-$(_resolve_model /dataset/kwon/model/InternVL3-8B OpenGVLab/InternVL3-8B)}"
 
 # Parse CLI arguments
 EXTRA_ARGS=()

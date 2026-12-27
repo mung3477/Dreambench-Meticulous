@@ -388,9 +388,15 @@ def _store(cache, key, res):
 def parse_args():
     p = argparse.ArgumentParser(
         description="DuGuangOCR baselines (word-level OCR F1 / AnyText NED) for Dreambench-Meticulous.")
-    p.add_argument("--samples_dir", default="/dataset/woosung/Dreambench-Meticulous/samples/amzn_distorted/flux-klein")
-    p.add_argument("--rating_dir", default="/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn_distorted/flux-klein")
-    p.add_argument("--data_dir", default="/dataset/woosung/Dreambench-Meticulous/assets/data/amzn")
+    p.add_argument("--samples_dir", default=("/dataset/woosung/Dreambench-Meticulous/samples/amzn_distorted/flux-klein"
+                                             if os.path.isdir("/dataset/woosung/Dreambench-Meticulous/samples/amzn_distorted/flux-klein")
+                                             else "samples/amzn_distorted/flux-klein"))
+    p.add_argument("--rating_dir", default=("/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn_distorted/flux-klein"
+                                            if os.path.isdir("/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn_distorted/flux-klein")
+                                            else "rating/amzn_distorted/flux-klein"))
+    p.add_argument("--data_dir", default=("/dataset/woosung/Dreambench-Meticulous/assets/data/amzn"
+                                          if os.path.isdir("/dataset/woosung/Dreambench-Meticulous/assets/data/amzn")
+                                          else "assets/data/amzn"))
     p.add_argument("--ocr_cache_dir", default=DEFAULT_CACHE_DIR)
     p.add_argument("--gt_source", choices=["reference", "variation"], default="reference")
     p.add_argument("--steps", nargs="*", default=None, help="Step dirs to score (default: all under samples_dir).")
