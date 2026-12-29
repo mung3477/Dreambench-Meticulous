@@ -1,0 +1,17 @@
+diff --git a/dgocr/det_seglink.py b/dgocr/det_seglink.py
+index 9f46df2..799b733 100644
+--- a/dgocr/det_seglink.py
++++ b/dgocr/det_seglink.py
+@@ -213,8 +213,10 @@ class SegLinkOCRDetection():
+             rboxes = inputs['combined_rboxes'][i][0]
+             count = inputs['combined_counts'][i][0]
+             if count == 0 or count < rboxes.shape[0]:
+-                # raise Exception('No text detected')
+-                return {"polygons": []}
++                # No text detected in this image: emit an empty polygon list for it
++                # but keep decoding the remaining images of the batch.
++                res_list.append([])
++                continue
+             rboxes = rboxes[:count, :]
+ 
+             # convert rboxes to polygons and find its coordinates on the original image
