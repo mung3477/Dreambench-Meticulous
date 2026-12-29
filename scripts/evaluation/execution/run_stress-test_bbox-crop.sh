@@ -232,14 +232,28 @@ for req in "${REQUESTED_METRICS[@]}"; do
     fi
 done
 
+# GPU allowlist (portable): explicit ALLOWED_GPUS wins; else the H100 convention
+# (4-7 reserved for this experiment) when those indices exist; else every
+# physically present GPU.
+if [[ -n "${ALLOWED_GPUS:-}" ]]; then
+    read -r -a ALLOWED_GPU_ARR <<< "${ALLOWED_GPUS}"
+elif nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | grep -qx '4'; then
+    ALLOWED_GPU_ARR=(4 5 6 7)
+else
+    mapfile -t ALLOWED_GPU_ARR < <(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null)
+    [[ "${#ALLOWED_GPU_ARR[@]}" -gt 0 ]] || ALLOWED_GPU_ARR=(0)
+fi
+
 if [[ -z "${GPU}" ]]; then
-    echo "[Error] --gpu N is required (allowed: 4, 5, 6, 7; 0-3 are off-limits)." >&2
+    echo "[Error] --gpu N is required (allowed: ${ALLOWED_GPU_ARR[*]})." >&2
     exit 2
 fi
-case "${GPU}" in
-    4|5|6|7) ;;
-    *) echo "[Error] GPU ${GPU} is off-limits for this experiment (use 4, 5, 6 or 7)." >&2; exit 2 ;;
-esac
+_gpu_ok=0
+for _g in "${ALLOWED_GPU_ARR[@]}"; do [[ "${GPU}" == "${_g}" ]] && _gpu_ok=1; done
+if [[ "${_gpu_ok}" -ne 1 ]]; then
+    echo "[Error] GPU ${GPU} is off-limits for this experiment (allowed: ${ALLOWED_GPU_ARR[*]})." >&2
+    exit 2
+fi
 if ! [[ "${SHARD_I}" =~ ^[0-9]+$ ]] || ! [[ "${SHARD_K}" =~ ^[0-9]+$ ]] || (( SHARD_K < 1 )) || (( SHARD_I >= SHARD_K )); then
     echo "[Error] --shard must be i/K with 0 <= i < K (got ${SHARD_I}/${SHARD_K})." >&2
     exit 2

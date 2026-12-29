@@ -26,6 +26,15 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+
+
+def _resolve(default_path: str, repo_relative: str) -> str:
+    """Use the H100 absolute default when it exists on this host; otherwise
+    fall back to the repo-relative path (resolved against the repo root)."""
+    return default_path if os.path.exists(default_path) else os.path.join(REPO_ROOT, repo_relative)
+
+
 METRIC_FILES = {
     "Ours(Crop-224)": "ours-Qwen3-VL-8B-Instruct_crop-224_bbox-crop_results.json",
     "OCR(F1)": "ocr_results.json",
@@ -87,17 +96,20 @@ def main():
     parser.add_argument(
         "--rating_dir",
         type=str,
-        default="/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn_distorted/flux-klein",
+        default=_resolve("/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn_distorted/flux-klein",
+                         "rating/amzn_distorted/flux-klein"),
     )
     parser.add_argument(
         "--gt_cache",
         type=str,
-        default="/home/gpuuser/woosung/Dreambench-Meticulous/rating/ocr_cache/amzn_references__duguang.json",
+        default=_resolve("/home/gpuuser/woosung/Dreambench-Meticulous/rating/ocr_cache/amzn_references__duguang.json",
+                         "rating/ocr_cache/amzn_references__duguang.json"),
     )
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="/home/gpuuser/woosung/Dreambench-Meticulous/scripts/evaluation/log",
+        default=_resolve("/home/gpuuser/woosung/Dreambench-Meticulous/scripts/evaluation/log",
+                         "scripts/evaluation/log"),
     )
     parser.add_argument(
         "--preset",

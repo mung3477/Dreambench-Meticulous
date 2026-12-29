@@ -31,6 +31,14 @@ from collections import Counter
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+
+
+def _resolve(default_path: str, repo_relative: str) -> str:
+    """Use the H100 absolute default when it exists on this host; otherwise
+    fall back to the repo-relative path (resolved against the repo root)."""
+    return default_path if os.path.exists(default_path) else os.path.join(REPO_ROOT, repo_relative)
+
 from calculate_textonly_alignment import (  # noqa: E402
     METRIC_FILES as BASE_METRIC_FILES,
     build_filtered_dataset,
@@ -143,22 +151,26 @@ def main():
     parser.add_argument(
         "--rating_dir",
         type=str,
-        default="/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn_distorted/flux-klein",
+        default=_resolve("/home/gpuuser/woosung/Dreambench-Meticulous/rating/amzn_distorted/flux-klein",
+                         "rating/amzn_distorted/flux-klein"),
     )
     parser.add_argument(
         "--ocr_cache_dir",
         type=str,
-        default="/home/gpuuser/woosung/Dreambench-Meticulous/rating/ocr_cache",
+        default=_resolve("/home/gpuuser/woosung/Dreambench-Meticulous/rating/ocr_cache",
+                         "rating/ocr_cache"),
     )
     parser.add_argument(
         "--gt_cache",
         type=str,
-        default="/home/gpuuser/woosung/Dreambench-Meticulous/rating/ocr_cache/amzn_references__duguang.json",
+        default=_resolve("/home/gpuuser/woosung/Dreambench-Meticulous/rating/ocr_cache/amzn_references__duguang.json",
+                         "rating/ocr_cache/amzn_references__duguang.json"),
     )
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="/home/gpuuser/woosung/Dreambench-Meticulous/scripts/evaluation/log",
+        default=_resolve("/home/gpuuser/woosung/Dreambench-Meticulous/scripts/evaluation/log",
+                         "scripts/evaluation/log"),
     )
     parser.add_argument("--preset", type=str, default="3-step",
                         choices=["3-step", "5-step", "8-step", "area-all", "custom"])
