@@ -2,6 +2,32 @@
 
 본 프로젝트는 상업용 제품 이미지 도메인에서 텍스트-이미지 편집 및 생성(Text-to-Image Editing/Generation) 모델의 객체 보존(Subject Preservation) 및 구성적 이해(Compositional Subject Understanding) 성능을 평가하기 위한 벤치마크 평가 프레임워크입니다.
 
+## AMZN distorted benchmark: finalized ver2
+
+The default AMZN distorted / FLUX-Klein benchmark is **ver2**, with 337 retained sequences before scale-specific exclusions. Its three fragments are filtered independently and combined cumulatively:
+
+| Version | Included fragments | Retained sequences |
+| --- | --- | ---: |
+| ver0 | Original: human-alignment ∩ admin-correct | 278 |
+| ver1 | ver0 + reviewed first expansion (31) | 309 |
+| ver2 | ver1 + reviewed second expansion (28) | 337 |
+
+The human/admin snapshot contains 279 original sequences; one is also excluded by the preserved earlier whole-sequence filter. Existing per-scale exclusions are retained. Evaluations use the `original`, `0.625x`, and `0.25x` ladder steps; a sequence contributes comparisons only where the required scale scores remain available.
+
+Use [`amzn_ver2_final_exclusions.json`](scripts/evaluation/filtering/amzn_ver2_final_exclusions.json) for ver2. The corresponding [ver0](scripts/evaluation/filtering/amzn_ver0_final_exclusions.json) and [ver1](scripts/evaluation/filtering/amzn_ver1_final_exclusions.json) files support historical comparisons. The [final membership manifest](outputs/amzn-ver2-downstream_2026-12-31/final_filter_manifest.json) records the exact retained rating keys and filter hashes. No image datasets are included in these filter files or the manifest.
+
+Pass the applicable file explicitly with `--exclude_file` to downstream calculators: not every calculator automatically reads the shared default. For example:
+
+```bash
+.venv-build-dataset/bin/python scripts/evaluation/utils/calculate_rank_alignment_with_sensitivity.py \
+  --rating_dir rating/amzn_distorted/flux-klein \
+  --data_dir assets/data/amzn --rubrics_dir assets/rubrics/amzn \
+  --preset 3-step --exclude_file scripts/evaluation/filtering/amzn_ver2_final_exclusions.json \
+  --output_dir outputs/amzn-ver2-alignment
+```
+
+[`build_amzn_final_filters.py`](scripts/evaluation/utils/build_amzn_final_filters.py) can rebuild the filters and manifest when the local canonical ratings, expansion indexes, review verdicts, and human/admin snapshot are available. It validates fragment membership and review coverage. Older 1,055-sequence ver2 summaries are superseded: they did not apply all three fragment filters.
+
 ---
 
 ## 📂 디렉토리 구조 및 역할

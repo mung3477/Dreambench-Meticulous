@@ -1,0 +1,336 @@
+{
+  "excluded_keys": [
+    "All_Beauty/B01KM5VRSQ/variation_1",
+    "Amazon_Fashion/B01120JCQE/variation_1",
+    "Amazon_Fashion/B01I5HRLXS/variation_1",
+    "Amazon_Fashion/B01JA6BBUC/variation_1",
+    "Amazon_Fashion/B07CVTMGB8/variation_1",
+    "Amazon_Fashion/B07CVTMGB8/variation_3",
+    "Amazon_Fashion/B07SG6WHY8/variation_1",
+    "Amazon_Fashion/B08KZZFR9Z/variation_2",
+    "Appliances/B00K6M2BV8/variation_1"
+  ],
+  "excluded_scales": {
+    "All_Beauty/B075H2WPXN/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "All_Beauty/B076VX3GJ2/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "All_Beauty/B07S1CJMS8/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "All_Beauty/B07S1CJMS8/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "All_Beauty/B082WYQWGF/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "All_Beauty/B08BV6F6BC/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "All_Beauty/B08WHBSK6R/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "All_Beauty/B097VJFK2L/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Amazon_Fashion/B01120JCQE/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "Amazon_Fashion/B07PBZ7MMB/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Amazon_Fashion/B081H6KZG7/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Amazon_Fashion/B081H6KZG7/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Amazon_Fashion/B081H6KZG7/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "Amazon_Fashion/B08P3MDP7T/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Appliances/B00U7XR54E/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Amazon_Fashion/B07CVTMGB8/variation_1": {
+      "0.25x": "different_visual_context",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "Appliances/B00K6M2BV8/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "Amazon_Fashion/B08KZZFR9Z/variation_2": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "Amazon_Fashion/B01JA6BBUC/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "Amazon_Fashion/B07SG6WHY8/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "Amazon_Fashion/B07CVTMGB8/variation_3": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "Amazon_Fashion/B01I5HRLXS/variation_1": {
+      "0.25x": "different_visual_context",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "All_Beauty/B07B6F7NJ5/variation_1": {
+      "0.625x": "different_visual_context"
+    },
+    "All_Beauty/B086BT685W/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "All_Beauty/B01KM5VRSQ/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference",
+      "orig": "no_difference"
+    },
+    "Amazon_Fashion/B089413DNT/variation_1": {
+      "0.625x": "different_visual_context"
+    },
+    "Amazon_Fashion/B089413DNT/variation_2": {
+      "0.25x": "different_visual_context"
+    },
+    "Appliances/B07S388MQP/variation_2": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Appliances/B07WNM4YP7/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Appliances/B0BN7YTP7D/variation_2": {
+      "0.25x": "no_difference"
+    },
+    "Arts_Crafts_and_Sewing/B01E58REEW/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Arts_Crafts_and_Sewing/B08N11R4QN/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Arts_Crafts_and_Sewing/B08RWCJDJQ/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Arts_Crafts_and_Sewing/B09Y4V1V9K/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Automotive/B07H4M1DZS/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Automotive/B08F4BWP6W/variation_2": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Automotive/B09M1JQ1X8/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Automotive/B0BMG71CRC/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Automotive/B0BMG71CRC/variation_3": {
+      "0.25x": "different_visual_context",
+      "0.625x": "different_visual_context"
+    },
+    "Baby_Products/B00UGYLGK8/variation_2": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B01LOGB05W/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B06XHQHZX3/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B071WS38TR/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B07BZQLGZS/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B07BZQLGZS/variation_2": {
+      "0.25x": "different_visual_context",
+      "0.625x": "different_visual_context"
+    },
+    "Baby_Products/B07BZQLGZS/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B07NDHC9SQ/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B07X9LTMPR/variation_2": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B08MW69XR4/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B08MW69XR4/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B09RSBZ2V1/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B09RSBZ2V1/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Baby_Products/B0BZXJZK1V/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Beauty_and_Personal_Care/B003K16SSY/variation_1": {
+      "0.25x": "different_visual_context",
+      "0.625x": "different_visual_context"
+    },
+    "Beauty_and_Personal_Care/B017KJOJ4G/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Beauty_and_Personal_Care/B01F7J07EW/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "Beauty_and_Personal_Care/B01L8XRBHW/variation_2": {
+      "orig": "different_visual_context"
+    },
+    "Beauty_and_Personal_Care/B09VS5DTMM/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Beauty_and_Personal_Care/B0B5L9L5XM/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Beauty_and_Personal_Care/B0BK5GJHJD/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "Beauty_and_Personal_Care/B0BS27VVJL/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Cell_Phones_and_Accessories/B010R8LSK0/variation_1": {
+      "0.25x": "different_visual_context",
+      "0.625x": "different_visual_context"
+    },
+    "Cell_Phones_and_Accessories/B07HV7WBH9/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Cell_Phones_and_Accessories/B0BTSSCVZH/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B000HGW7F8/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B002VJJNZG/variation_1": {
+      "orig": "different_visual_context"
+    },
+    "Clothing_Shoes_and_Jewelry/B0094A4L3E/variation_1": {
+      "orig": "different_visual_context"
+    },
+    "Clothing_Shoes_and_Jewelry/B00FYS810O/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B0145XEGYS/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B017VF6ABE/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B01KYUDNPE/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B01MTNOGAK/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B0785D7925/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B079MD5VNC/variation_1": {
+      "0.25x": "no_difference",
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B082MF2L8H/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Clothing_Shoes_and_Jewelry/B08SVPTRR7/variation_1": {
+      "orig": "different_visual_context"
+    },
+    "Clothing_Shoes_and_Jewelry/B09XNFP3CW/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B005YQZK0A/variation_2": {
+      "0.25x": "no_difference"
+    },
+    "Electronics/B00FSTW88K/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B017GZTD2W/variation_2": {
+      "orig": "different_visual_context"
+    },
+    "Electronics/B0742FH9TH/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B0742FH9TH/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B0784SY515/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B0784SY515/variation_3": {
+      "0.625x": "different_visual_context",
+      "orig": "different_visual_context"
+    },
+    "Electronics/B078YMYB9P/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B078YMYB9P/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B07MKWC2XN/variation_3": {
+      "0.625x": "different_visual_context"
+    },
+    "Electronics/B07R33NSM2/variation_1": {
+      "orig": "different_visual_context"
+    },
+    "Electronics/B07ZKDBY8J/variation_1": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B07ZKDBY8J/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B08K2T4JFQ/variation_1": {
+      "0.25x": "different_visual_context",
+      "orig": "different_visual_context"
+    },
+    "Electronics/B08K2T4JFQ/variation_3": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B08R3B9FZ7/variation_1": {
+      "orig": "different_visual_context"
+    },
+    "Electronics/B0963SZP12/variation_2": {
+      "0.625x": "no_difference"
+    },
+    "Electronics/B0B17KRCJ1/variation_3": {
+      "0.625x": "no_difference"
+    }
+  }
+}
